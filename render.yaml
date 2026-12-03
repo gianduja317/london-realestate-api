@@ -33,6 +33,13 @@ services:
         sync: false
       - key: RAPIDAPI_PROXY_SECRET
         sync: false
+      # --- web app (/app) ---
+      - key: PAYWALL_ENABLED         # true = top 5 explorer rows only, CSV/PDF blocked (no payment verification yet)
+        value: "false"
+      - key: STRIPE_CHECKOUT_URL     # placeholder call-to-action link shown when the paywall is on
+        sync: false
+      - key: WEB_RATE_LIMIT_PER_MIN  # per-IP limit for /web/* endpoints
+        value: "20"
       # --- optional ---
       - key: PUBLIC_BASE_URL         # custom domain; defaults to Render's RENDER_EXTERNAL_URL
         sync: false

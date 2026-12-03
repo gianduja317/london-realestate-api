@@ -1,39 +1,11 @@
 """API smoke tests: free endpoints, x402 402 challenge and the RapidAPI proxy-secret bypass.
 
-x402 is enabled against the public Base Sepolia facilitator (queried once at start-up), so these tests
-need network access. Run from the repository root:  python -m pytest -q
+Environment and the shared `client` fixture live in conftest.py (x402 enabled on Base Sepolia,
+so these tests need network access). Run from the repository root:  python -m pytest -q
 """
-import os
-import sys
-from pathlib import Path
+from conftest import RAPIDAPI_SECRET
 
-import pytest
-
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-
-SECRET = "test-rapidapi-secret"
-os.environ.update({
-    "ENABLE_X402": "true",
-    "X402_NETWORK": "base-sepolia",
-    "X402_PAY_TO": "0x000000000000000000000000000000000000dEaD",
-    "X402_FACILITATOR_URL": "https://x402.org/facilitator",
-    "RAPIDAPI_PROXY_SECRET": SECRET,
-})
-for k in ("CDP_API_KEY_ID", "CDP_API_KEY_SECRET"):
-    os.environ.pop(k, None)
-
-from fastapi.testclient import TestClient  # noqa: E402
-
-import main  # noqa: E402
-
-BYPASS = {"X-RapidAPI-Proxy-Secret": SECRET}
-
-
-@pytest.fixture(scope="module")
-def client():
-    with TestClient(main.app) as c:
-        yield c
+BYPASS = {"X-RapidAPI-Proxy-Secret": RAPIDAPI_SECRET}
 
 
 def test_health_reports_official_sources(client):

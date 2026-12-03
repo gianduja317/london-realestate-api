@@ -42,9 +42,10 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 from fastapi import APIRouter, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
+import web
 from scoring import SCORING_VERSION, SUBSCORE_LABELS, SUBSCORE_WEIGHTS, Scorer
 
 # ---------------------------------------------------------------------------
@@ -584,7 +585,8 @@ def agent_card(request: Request):
                               "minItems": 1, "maxItems": 500}}, "required": ["postcodes"]},
             "pricing": pricing_info(BATCH_PRICE_ATOMIC),
         }],
-        "free_endpoints": [f"{base}/api/v1/london/sample", f"{base}/health", f"{base}/llms.txt", f"{base}/openapi.json"],
+        "free_endpoints": [f"{base}/api/v1/london/sample", f"{base}/health", f"{base}/llms.txt", f"{base}/openapi.json",
+                           f"{base}/app"],
         "rankings_report": "https://github.com/gianduja317/london-realestate-api/blob/main/LONDON_BOROUGH_RANKINGS.md",
         "openapi": f"{base}/openapi.json",
         "data_licence": f"Open Government Licence v3.0 ({OGL_V3_URL}); PTAL 2015 under OGL v2.0",
@@ -642,6 +644,7 @@ against all London postcodes.
 - [OpenAPI specification]({base}/openapi.json)
 - [Interactive documentation]({base}/docs)
 - [Health]({base}/health): service and dataset status
+- [Web app]({base}/app): London Property & ESG Risk Checker for people (postcode check, area explorer, PDF snapshot)
 - [London outward-code rankings](https://github.com/gianduja317/london-realestate-api/blob/main/LONDON_BOROUGH_RANKINGS.md): data-backed market and ESG comparisons
 
 ## Portfolio batch endpoint
@@ -800,13 +803,18 @@ app = FastAPI(
 app.include_router(health_router)
 app.include_router(discovery_router)
 app.include_router(score_router)
+web.configure(store=store, score_fn=london_score, attribution=ATTRIBUTION)
+app.include_router(web.web_router)  # free web app; not in PAID_PATHS, so x402/RapidAPI are unaffected
 install_x402(app)  # applies only to PAID_PATHS (score_router)
 
 
 @app.get("/", include_in_schema=False)
 def root(request: Request):
+    """Browsers (Accept: text/html) get the web app; API clients keep getting the JSON index."""
+    if "text/html" in request.headers.get("accept", "").lower():
+        return HTMLResponse(web.render_app_html())
     base = public_base_url(request)
     return {"name": SERVICE_NAME, "version": API_VERSION, "docs": f"{base}/docs",
             "health": f"{base}/health", "agent_card": f"{base}/.well-known/agent.json",
             "llms_txt": f"{base}/llms.txt", "example": f"{base}{SCORE_PATH}?postcode=E20%201EJ",
-            "pricing": pricing_info()}
+            "web_app": f"{base}/app", "pricing": pricing_info()}

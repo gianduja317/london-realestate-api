@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{APP_TITLE}}</title>
+<meta name="description" content="Check any London postcode against official UK government data: sold prices per m², 5-year growth, transport access, EPC efficiency, crime and deprivation.">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-feature-settings: "tnum" 1; }
+  .tab-active { color: #0f2042; border-color: #0f2042; }
+  .blurred { filter: blur(5px); user-select: none; pointer-events: none; }
+  th[data-sort] { cursor: pointer; white-space: nowrap; }
+  th[data-sort]:hover { color: #0f2042; }
+  input[type=number]::-webkit-inner-spin-button { opacity: .4; }
+</style>
+</head>
+<body class="bg-white text-slate-800 antialiased">
+<header class="border-b border-slate-200">
+  <div class="max-w-5xl mx-auto px-4 py-5 sm:py-6">
+    <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-[#0f2042]">{{APP_TITLE}}</h1>
+    <p class="mt-1 text-sm text-slate-500">Official UK Gov Data ({{DATA_MONTH}}) · {{N_SALES}} Sales · {{N_POSTCODES}} Postcodes</p>
+  </div>
+  <nav class="max-w-5xl mx-auto px-4 flex gap-6 text-sm font-medium" role="tablist">
+    <button id="tab-check" role="tab" aria-selected="true" class="tab-active border-b-2 pb-3 -mb-px">Postcode Check</button>
+    <button id="tab-explore" role="tab" aria-selected="false" class="border-b-2 border-transparent pb-3 -mb-px text-slate-500 hover:text-slate-800">Area Explorer</button>
+  </nav>
+</header>
+
+<main class="max-w-5xl mx-auto px-4 py-6">
+  <!-- ============================== TAB 1 ============================== -->
+  <section id="panel-check" role="tabpanel">
+    <form id="check-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end" novalidate>
+      <label class="block">
+        <span class="text-xs font-medium text-slate-600">Postcode *</span>
+        <input id="in-postcode" required maxlength="10" autocomplete="postal-code" placeholder="e.g. E15 1AZ"
+               class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 uppercase placeholder:normal-case focus:outline-none focus:ring-2 focus:ring-[#0f2042]">
+      </label>
+      <label class="block">
+        <span class="text-xs font-medium text-slate-600">Asking price (£)</span>
+        <input id="in-price" type="number" min="1" step="1000" inputmode="numeric" placeholder="optional"
+               class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#0f2042]">
+      </label>
+      <label class="block">
+        <span class="text-xs font-medium text-slate-600">Floor area (m²)</span>
+        <input id="in-area" type="number" min="1" step="1" inputmode="decimal" placeholder="optional"
+               class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#0f2042]">
+      </label>
+      <label class="block">
+        <span class="text-xs font-medium text-slate-600">Prepared by / agency (PDF)</span>
+        <input id="in-agency" maxlength="80" placeholder="optional"
+               class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#0f2042]">
+      </label>
+      <div class="sm:col-span-2 lg:col-span-4 flex flex-wrap gap-3 items-center">
+        <button type="submit" id="btn-check"
+                class="rounded-md bg-[#0f2042] px-5 py-2 text-sm font-semibold text-white hover:bg-[#1c3566] disabled:opacity-60">Check postcode</button>
+        <span id="check-status" class="text-sm text-slate-500" aria-live="polite"></span>
+      </div>
+    </form>
+
+    <div id="result" class="hidden mt-6">
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 class="text-lg font-semibold text-[#0f2042]"><span id="r-postcode"></span> <span class="text-slate-400 font-normal">·</span> <span id="r-outward" class="text-slate-500 font-normal"></span></h2>
+        <p id="r-basis" class="text-xs text-slate-500 max-w-xl"></p>
+      </div>
+      <div id="cards" class="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+      <div class="mt-5 flex flex-wrap items-center gap-3">
+        <button id="btn-pdf" class="rounded-md border border-[#0f2042] px-4 py-2 text-sm font-semibold text-[#0f2042] hover:bg-slate-50 disabled:opacity-60">Download Full PDF Report</button>
+        <span id="pdf-badge" class="rounded-full px-2.5 py-0.5 text-xs font-semibold"></span>
+        <span id="pdf-status" class="text-sm text-slate-500" aria-live="polite"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============================== TAB 2 ============================== -->
+  <section id="panel-explore" role="tabpanel" class="hidden">
+    <p class="text-sm text-slate-500">Outward codes with at least 20 priced sales in the recent window. Click a column to sort.</p>
+    <form id="filter-form" class="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-end">
+      <label class="block"><span class="text-xs font-medium text-slate-600">Max median £/m²</span>
+        <input name="max_price" type="number" min="0" step="250" class="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"></label>
+      <label class="block"><span class="text-xs font-medium text-slate-600">Min PTAL</span>
+        <input name="min_ptal" type="number" min="0" max="6.5" step="0.5" class="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"></label>
+      <label class="block"><span class="text-xs font-medium text-slate-600">Min EPC</span>
+        <input name="min_epc" type="number" min="0" max="100" step="1" class="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"></label>
+      <label class="block"><span class="text-xs font-medium text-slate-600">Max crime / yr</span>
+        <input name="max_crime" type="number" min="0" step="25" class="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"></label>
+      <label class="block"><span class="text-xs font-medium text-slate-600">Min 5Y CAGR (%)</span>
+        <input name="min_cagr" type="number" step="0.5" class="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"></label>
+      <div class="flex gap-2">
+        <button type="reset" class="rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">Reset</button>
+        <button type="submit" id="btn-apply" class="hidden rounded-md bg-[#0f2042] px-3 py-1.5 text-sm font-semibold text-white">Apply</button>
+      </div>
+    </form>
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+      <p id="explore-count" class="text-sm text-slate-600" aria-live="polite"></p>
+      <button id="btn-csv" class="rounded-md border border-[#0f2042] px-3 py-1.5 text-sm font-semibold text-[#0f2042] hover:bg-slate-50">Download CSV</button>
+    </div>
+    <div class="relative mt-3 overflow-x-auto rounded-lg border border-slate-200">
+      <table class="min-w-full text-sm">
+        <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+          <tr>
+            <th data-sort="outward_code" class="px-3 py-2">Outward</th>
+            <th data-sort="median_price_per_sqm" class="px-3 py-2 text-right">Median £/m²</th>
+            <th data-sort="ptal" class="px-3 py-2 text-right">PTAL</th>
+            <th data-sort="cagr_5y_pct" class="px-3 py-2 text-right">5Y CAGR</th>
+            <th data-sort="epc_efficiency" class="px-3 py-2 text-right">EPC</th>
+            <th data-sort="crime_per_year" class="px-3 py-2 text-right">Crime/yr</th>
+            <th data-sort="composite_score" class="px-3 py-2 text-right">Score</th>
+          </tr>
+        </thead>
+        <tbody id="explore-body" class="divide-y divide-slate-100"></tbody>
+      </table>
+      <div id="unlock-cta" class="hidden absolute inset-x-0 bottom-0 flex flex-col items-center justify-center gap-2 bg-gradient-to-t from-white via-white/90 to-transparent pt-16 pb-6 text-center">
+        <p class="text-sm font-semibold text-[#0f2042]" id="unlock-text"></p>
+        <a id="unlock-link" class="rounded-md bg-[#0f2042] px-4 py-2 text-sm font-semibold text-white" href="#" rel="noopener">Unlock full table</a>
+      </div>
+    </div>
+  </section>
+
+  <p class="mt-10 text-xs font-semibold text-slate-600">{{DISCLAIMER}}</p>
+</main>
+
+<footer class="border-t border-slate-200">
+  <div class="max-w-5xl mx-auto px-4 py-5 text-xs leading-relaxed text-slate-500">
+    Sources: HM Land Registry Price Paid Data; MHCLG Energy Performance Certificates; ONS Postcode Directory;
+    English Indices of Deprivation 2025; DEFRA PM2.5; data.police.uk; TfL PTAL 2015 (Open Government Licence v2.0).
+    Contains HM Land Registry data © Crown copyright and database right 2026. Contains public sector information licensed under the
+    <a class="underline" href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" rel="noopener">Open Government Licence v3.0</a>.
+    Contains OS data © Crown copyright and database right 2026. Contains Royal Mail data © Royal Mail copyright and database right 2026.
+    · <a class="underline" href="/docs">API docs</a> · <a class="underline" href="/health">Data build</a>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const PAYWALL = {{PAYWALL_ENABLED}};
+  const CHECKOUT_URL = "{{CHECKOUT_URL}}";
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const gbp = (v) => v == null ? "—" : "£" + Math.round(v).toLocaleString("en-GB");
+  const num = (v, d = 1) => v == null ? "—" : Number(v).toLocaleString("en-GB", { minimumFractionDigits: d, maximumFractionDigits: d });
+  const pct = (v, d = 2) => v == null ? "—" : (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d) + "%";
+
+  async function api(url, opts) {
+    const slow = setTimeout(() => { if (opts && opts.onSlow) opts.onSlow(); }, 3000);
+    try {
+      const r = await fetch(url, opts);
+      if (!r.ok) {
+        let msg = "Something went wrong (" + r.status + ").";
+        try { const j = await r.json(); if (j.detail) msg = typeof j.detail === "string" ? j.detail : msg; } catch (_) {}
+        const err = new Error(msg); err.status = r.status; throw err;
+      }
+      return r;
+    } finally { clearTimeout(slow); }
+  }
+
+  // ---------------- tabs ----------------
+  function showTab(which) {
+    const isCheck = which === "check";
+    $("panel-check").classList.toggle("hidden", !isCheck);
+    $("panel-explore").classList.toggle("hidden", isCheck);
+    for (const [id, on] of [["tab-check", isCheck], ["tab-explore", !isCheck]]) {
+      const b = $(id);
+      b.setAttribute("aria-selected", String(on));
+      b.classList.toggle("tab-active", on);
+      b.classList.toggle("border-transparent", !on);
+      b.classList.toggle("text-slate-500", !on);
+    }
+    if (!isCheck && !explore.loaded) loadExplore();
+  }
+  $("tab-check").onclick = () => showTab("check");
+  $("tab-explore").onclick = () => showTab("explore");
+
+  // ---------------- tab 1: postcode check ----------------
+  let last = null;
+  function card(label, value, note, tone) {
+    const c = el("div", "rounded-lg border border-slate-200 bg-slate-50 p-3 sm:p-4");
+    c.append(el("p", "text-xs font-medium text-slate-500", label));
+    c.append(el("p", "mt-1 text-xl sm:text-2xl font-bold " + (tone || "text-[#0f2042]"), value));
+    if (note) c.append(el("p", "mt-1 text-xs text-slate-500", note));
+    return c;
+  }
+
+  $("check-form").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const pc = $("in-postcode").value.trim();
+    if (!pc) { $("check-status").textContent = "Enter a London postcode."; return; }
+    const params = new URLSearchParams({ postcode: pc });
+    const price = parseFloat($("in-price").value), area = parseFloat($("in-area").value);
+    if (price > 0) params.set("asking_price", price);
+    if (area > 0) params.set("floor_area", area);
+    $("btn-check").disabled = true;
+    $("check-status").textContent = "Checking…";
+    try {
+      const r = await api("/web/lookup?" + params, { onSlow: () => { $("check-status").textContent = "Waking up the server, this can take up to a minute…"; } });
+      last = await r.json();
+      renderResult(last, price > 0 && !(area > 0));
+      $("check-status").textContent = "";
+    } catch (e) {
+      $("result").classList.add("hidden");
+      $("check-status").textContent = e.status === 404 ? "No data for that postcode. Is it in Greater London?" : e.message;
+    } finally { $("btn-check").disabled = false; }
+  });
+
+  function renderResult(d, priceWithoutArea) {
+    $("r-postcode").textContent = d.postcode;
+    $("r-outward").textContent = "outward code " + d.outward_code;
+    $("r-basis").textContent = d.match_level_description;
+    const w = d.windows && d.windows.recent ? d.windows.recent.join("–") : "";
+    const cards = $("cards"); cards.replaceChildren();
+    cards.append(card("Median £/m² (" + w + ")", gbp(d.median_price_per_sqm_3y_gbp), (d.transactions_3y || 0).toLocaleString("en-GB") + " priced sales · " + d.market_level + " level"));
+    const c = d.comparison;
+    if (c && c.diff_pct != null) {
+      const tone = c.diff_pct > 10 ? "text-red-700" : c.diff_pct < -10 ? "text-emerald-700" : "text-[#0f2042]";
+      cards.append(card("Asking vs. area median", pct(c.diff_pct, 1), gbp(c.asking_price_per_sqm_gbp) + "/m² vs " + gbp(c.area_median_price_per_sqm_gbp) + "/m²", tone));
+    } else {
+      cards.append(card("Asking vs. area median", "—", priceWithoutArea ? "Add the floor area to compare." : "Enter asking price and floor area."));
+    }
+    cards.append(card("5-year CAGR", pct(d.cagr_5y_pct), "median £/m², annualised"));
+    cards.append(card("Composite score", d.composite_score == null ? "—" : num(d.composite_score), d.grade ? "grade " + d.grade + " · London pct " + num(d.london_percentile) : "0–100"));
+    cards.append(card("TfL PTAL", num(d.ptal, 2), "0 (worst) – 6.5 (best)"));
+    cards.append(card("EPC efficiency", num(d.epc_efficiency), "mean of latest certificates"));
+    cards.append(card("Annual crime", d.crime_per_year == null ? "—" : Math.round(d.crime_per_year).toLocaleString("en-GB"), "recorded crimes / yr, local area"));
+    cards.append(card("IoD2025", d.imd_decile ? "Decile " + d.imd_decile : "—", d.imd_rank ? "rank " + d.imd_rank.toLocaleString("en-GB") + " · 1 = most deprived" : ""));
+    $("result").classList.remove("hidden");
+    $("pdf-status").textContent = "";
+  }
+
+  const badge = $("pdf-badge");
+  if (PAYWALL) { badge.textContent = "£4.99"; badge.className += " bg-[#0f2042] text-white"; }
+  else { badge.textContent = "Free Beta"; badge.className += " bg-emerald-100 text-emerald-800"; }
+
+  $("btn-pdf").addEventListener("click", async () => {
+    if (!last) return;
+    if (PAYWALL) {
+      if (CHECKOUT_URL) window.open(CHECKOUT_URL, "_blank", "noopener");
+      else $("pdf-status").textContent = "Paid reports are coming soon.";
+      return;
+    }
+    const body = { postcode: last.postcode };
+    const price = parseFloat($("in-price").value), area = parseFloat($("in-area").value);
+    if (price > 0) body.asking_price = price;
+    if (area > 0) body.floor_area = area;
+    const agency = $("in-agency").value.trim();
+    if (agency) body.prepared_by = agency;
+    $("btn-pdf").disabled = true;
+    $("pdf-status").textContent = "Preparing PDF…";
+    try {
+      const r = await api("/web/report.pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const blob = await r.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "london_snapshot_" + last.postcode.replace(/\s+/g, "") + ".pdf";
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      $("pdf-status").textContent = "";
+    } catch (e) { $("pdf-status").textContent = e.message; }
+    finally { $("btn-pdf").disabled = false; }
+  });
+
+  // ---------------- tab 2: explorer ----------------
+  const explore = { loaded: false, rows: [], total: 0, sort: "composite_score", order: "desc" };
+  const filterForm = $("filter-form");
+  if (PAYWALL) $("btn-apply").classList.remove("hidden");
+
+  function filters() {
+    const f = {};
+    for (const [k, v] of new FormData(filterForm)) { if (v !== "" && !isNaN(parseFloat(v))) f[k] = parseFloat(v); }
+    return f;
+  }
+
+  function applyLocal() {
+    const f = filters();
+    const ok = (r) =>
+      (f.max_price == null || (r.median_price_per_sqm != null && r.median_price_per_sqm <= f.max_price)) &&
+      (f.min_ptal == null || (r.ptal != null && r.ptal >= f.min_ptal)) &&
+      (f.min_epc == null || (r.epc_efficiency != null && r.epc_efficiency >= f.min_epc)) &&
+      (f.max_crime == null || (r.crime_per_year != null && r.crime_per_year <= f.max_crime)) &&
+      (f.min_cagr == null || (r.cagr_5y_pct != null && r.cagr_5y_pct >= f.min_cagr));
+    const k = explore.sort, dir = explore.order === "asc" ? 1 : -1;
+    const out = explore.rows.filter(ok).sort((a, b) => {
+      if (a[k] == null) return 1; if (b[k] == null) return -1;
+      return (a[k] < b[k] ? -1 : a[k] > b[k] ? 1 : 0) * dir || a.outward_code.localeCompare(b.outward_code);
+    });
+    renderTable(out, out.length);
+  }
+
+  async function loadExplore() {
+    $("explore-count").textContent = "Loading areas…";
+    const params = new URLSearchParams(PAYWALL ? { ...filters(), sort: explore.sort, order: explore.order } : {});
+    try {
+      const r = await api("/web/explore?" + params, { onSlow: () => { $("explore-count").textContent = "Waking up the server…"; } });
+      const d = await r.json();
+      explore.loaded = true;
+      explore.rows = d.rows; explore.total = d.total_matching;
+      if (PAYWALL) renderTable(d.rows, d.total_matching); else applyLocal();
+    } catch (e) { $("explore-count").textContent = e.message; }
+  }
+
+  function renderTable(rows, total) {
+    const body = $("explore-body"); body.replaceChildren();
+    for (const r of rows) body.append(row(r, false));
+    const locked = PAYWALL && total > rows.length;
+    if (locked) {
+      // placeholder rows only: hidden data is never sent to the browser
+      for (let i = 0; i < Math.min(8, total - rows.length); i++) body.append(row(null, true));
+      $("unlock-text").textContent = (total - rows.length).toLocaleString("en-GB") + " more matching areas";
+      $("unlock-link").href = CHECKOUT_URL || "#";
+      if (!CHECKOUT_URL) $("unlock-link").textContent = "Full access coming soon";
+    }
+    $("unlock-cta").classList.toggle("hidden", !locked);
+    $("explore-count").textContent = total.toLocaleString("en-GB") + " matching outward code" + (total === 1 ? "" : "s");
+    $("btn-csv").disabled = PAYWALL;
+    $("btn-csv").title = PAYWALL ? "Unlock to download the CSV" : "";
+    for (const th of document.querySelectorAll("th[data-sort]")) {
+      const on = th.dataset.sort === explore.sort;
+      th.setAttribute("aria-sort", on ? (explore.order === "asc" ? "ascending" : "descending") : "none");
+      th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (on ? (explore.order === "asc" ? " ▲" : " ▼") : "");
+    }
+  }
+
+  function row(r, fake) {
+    const tr = el("tr", fake ? "blurred" : "hover:bg-slate-50");
+    const cells = fake
+      ? ["XX0", "£0,000", "0.00", "+0.00%", "00.0", "000", "00.0"]
+      : [r.outward_code, gbp(r.median_price_per_sqm), num(r.ptal, 2), pct(r.cagr_5y_pct), num(r.epc_efficiency),
+         r.crime_per_year == null ? "—" : Math.round(r.crime_per_year).toLocaleString("en-GB"), num(r.composite_score)];
+    cells.forEach((v, i) => tr.append(el("td", "px-3 py-2 " + (i === 0 ? "font-semibold text-[#0f2042]" : "text-right tabular-nums"), v)));
+    return tr;
+  }
+
+  for (const th of document.querySelectorAll("th[data-sort]")) {
+    th.addEventListener("click", () => {
+      const k = th.dataset.sort;
+      explore.order = explore.sort === k && explore.order === "desc" ? "asc" : (k === "outward_code" ? "asc" : "desc");
+      explore.sort = k;
+      if (PAYWALL) loadExplore(); else applyLocal();
+    });
+  }
+  let t = null;
+  filterForm.addEventListener("input", () => { if (!PAYWALL) { clearTimeout(t); t = setTimeout(applyLocal, 150); } });
+  filterForm.addEventListener("reset", () => setTimeout(() => (PAYWALL ? loadExplore() : applyLocal()), 0));
+  filterForm.addEventListener("submit", (ev) => { ev.preventDefault(); if (PAYWALL) loadExplore(); else applyLocal(); });
+
+  $("btn-csv").addEventListener("click", () => {
+    if (PAYWALL) return;
+    const params = new URLSearchParams({ ...filters(), sort: explore.sort, order: explore.order });
+    window.location.href = "/web/explore.csv?" + params;
+  });
+})();
+</script>
+</body>
+</html>

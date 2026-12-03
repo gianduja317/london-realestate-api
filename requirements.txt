@@ -7,6 +7,9 @@ uvicorn>=0.29
 pyarrow>=15.0
 numpy>=1.26
 
+# Web app PDF snapshot (pure Python; no system libraries needed on Render)
+fpdf2>=2.8,<3
+
 # x402 payments (official SDK, protocol v2): FastAPI middleware + EVM "exact" scheme + async facilitator client
 x402[fastapi,evm,httpx]>=2.29,<3
 jsonschema>=4.0   # enables x402 Bazaar discovery metadata

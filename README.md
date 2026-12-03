@@ -15,6 +15,8 @@ london-realestate-api/
 │   ├── build_from_official_uk_data.py  # downloads official open data -> data/london_summary.parquet
 │   └── generate_rankings.py            # regenerates LONDON_BOROUGH_RANKINGS.md
 ├── main.py               # FastAPI app: free/paid routers, x402 middleware, agent discovery
+├── web.py                # web app routes (/app, /web/*), rate limit, server-side paywall, PDF
+├── static/               # app.html + DejaVu Sans fonts for the PDF
 ├── scoring.py            # deterministic scoring engine (0-100, London-wide percentile)
 ├── LONDON_BOROUGH_RANKINGS.md # outward-code market, growth and ESG score tables
 ├── requirements.txt
@@ -34,10 +36,34 @@ Try the live E20 1EJ result without a wallet:
 curl https://london-realestate-api.onrender.com/api/v1/london/sample
 ```
 
+## Web app: London Property & ESG Risk Checker
+
+Open [`/app`](https://london-realestate-api.onrender.com/app) in a browser. Browsers that open `/` get
+the same app, while API clients (no `text/html` in `Accept`) still get the JSON index.
+
+- **Postcode Check:** median £/m² (2024-2026), asking price vs. area median (when asking price and floor
+  area are both given), 5-year CAGR, composite score, PTAL, EPC efficiency, annual crime and IoD2025 decile.
+  **Download Full PDF Report** creates a one-page "London Market & ESG Risk Snapshot" with an optional
+  agency name in the header.
+- **Area Explorer:** the 249 outward codes with at least 20 recent priced sales. You can filter by max £/m²,
+  min PTAL, min EPC, max crime and min CAGR, sort any column, and download the result as CSV.
+
+The app uses free endpoints that are separate from the paid API: `GET /web/lookup` (summary fields
+only), `GET /web/explore`, `GET /web/explore.csv` and `POST /web/report.pdf`. They are rate-limited per
+client IP to `WEB_RATE_LIMIT_PER_MIN` requests per minute (default 20). `PAYWALL_ENABLED=true` (default
+`false`) is enforced on the server: the explorer returns only the top 5 matching rows, and CSV/PDF
+requests get HTTP 402 with `STRIPE_CHECKOUT_URL` as the call to action. No payment verification exists
+yet, so nothing unlocks while the paywall is on. Snapshots are for information only and are not a formal
+RICS valuation or financial advice. PDFs use the bundled DejaVu Sans font (`static/fonts/`, DejaVu font
+licence).
+
 ## Endpoints
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
+| GET | `/app` (and `/` for browsers) | free | Web app |
+| GET | `/web/lookup`, `/web/explore`, `/web/explore.csv` | free, rate limited | Web app data |
+| POST | `/web/report.pdf` | free beta, rate limited | One-page Market & ESG Risk Snapshot PDF |
 | GET | `/api/v1/london/sample` | free | Fixed sample for E20 1EJ |
 | GET | `/health` | free | Service and dataset status |
 | GET | `/.well-known/agent.json` | free | Agent card: capabilities, input/output, pricing, payment terms (alias: `/.well-known/agent-card.json`) |
