@@ -48,6 +48,18 @@
     background-size: cover;
     background-position: center 60%;
   }
+  .tab-card { display: flex; flex-direction: column; align-items: flex-start; gap: .6rem; width: 100%; text-align: left; border-radius: 1rem;
+              border: 1px solid #E2E8F0; background: #fff; padding: .9rem 1rem; cursor: pointer;
+              box-shadow: 0 1px 2px rgba(15,23,42,.04); transition: border-color .15s, box-shadow .15s, transform .15s; }
+  .tab-card:hover { border-color: #CBD5E1; transform: translateY(-1px); box-shadow: 0 4px 14px -6px rgba(15,23,42,.15); }
+  .tab-card:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(15,23,42,.18); }
+  .tab-card[aria-selected="true"] { border-color: #0F172A; box-shadow: 0 0 0 1px #0F172A, 0 6px 18px -8px rgba(15,23,42,.35); }
+  .tab-icon { display: flex; flex: none; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem;
+              border-radius: .75rem; background: #F1F5F9; color: #475569; transition: background-color .15s, color .15s; }
+  .tab-card[aria-selected="true"] .tab-icon { background: #0F172A; color: #fff; }
+  @media (min-width: 640px) { .tab-card { flex-direction: row; align-items: center; gap: .9rem; padding: 1.1rem 1.25rem; }
+                              .tab-icon { width: 2.75rem; height: 2.75rem; } }
+  .panel-intro { margin-bottom: 1.25rem; max-width: 46rem; font-size: 15px; line-height: 1.65; color: #475569; }
   th[data-sort] { cursor: pointer; white-space: nowrap; }
   .chips { display: flex; flex-wrap: wrap; gap: .5rem; }
   .chip { display: inline-flex; align-items: center; cursor: pointer; user-select: none; border-radius: 9999px;
@@ -101,13 +113,26 @@
 </section>
 
 <main class="mx-auto max-w-6xl px-5 pb-16 pt-10">
-  <nav class="flex gap-8 border-b border-[#E2E8F0]" role="tablist">
-    <button id="tab-check" role="tab" aria-selected="true" class="tab tab-active">Postcode Check</button>
-    <button id="tab-explore" role="tab" aria-selected="false" class="tab border-transparent text-slate-500">Area Explorer</button>
+  <nav class="grid grid-cols-2 gap-3 sm:gap-4" role="tablist" aria-label="What would you like to do?">
+    <button id="tab-check" role="tab" aria-selected="true" aria-controls="panel-check" class="tab-card">
+      <span class="tab-icon"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.6" stroke="currentColor" class="h-5 w-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12l8.954-8.955a1.126 1.126 0 011.591 0L21.75 12M4.5 9.75v10.125c0 .621.504 1.125 1.125 1.125H9.75v-4.875c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125V21h4.125c.621 0 1.125-.504 1.125-1.125V9.75M8.25 21h8.25"/></svg></span>
+      <span class="min-w-0">
+        <span class="block text-[15px] font-semibold text-navy sm:text-base">Check a home</span>
+        <span class="mt-0.5 block text-[13px] leading-snug text-slate-500">Have a listing? Check it.</span>
+      </span>
+    </button>
+    <button id="tab-explore" role="tab" aria-selected="false" aria-controls="panel-explore" class="tab-card">
+      <span class="tab-icon"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.6" stroke="currentColor" class="h-5 w-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9 6.75V15m6-6v8.25m.503 3.498l4.875-2.437c.381-.19.622-.58.622-1.006V4.82c0-.836-.88-1.38-1.628-1.006l-3.869 1.934c-.317.159-.69.159-1.006 0L9.503 3.252a1.125 1.125 0 00-1.006 0L3.622 5.689C3.24 5.88 3 6.27 3 6.695V19.18c0 .836.88 1.38 1.628 1.006l3.869-1.934c.317-.159.69-.159 1.006 0l4.994 2.497c.317.158.69.158 1.006 0z"/></svg></span>
+      <span class="min-w-0">
+        <span class="block text-[15px] font-semibold text-navy sm:text-base">Find an area</span>
+        <span class="mt-0.5 block text-[13px] leading-snug text-slate-500">Choose where to look.</span>
+      </span>
+    </button>
   </nav>
 
   <!-- ============================== TAB 1 ============================== -->
-  <section id="panel-check" role="tabpanel" class="pt-8">
+  <section id="panel-check" role="tabpanel" aria-labelledby="tab-check" class="pt-6">
+    <p class="panel-intro">Found a home on Rightmove or Zoopla? Enter its postcode to see how the area compares with London, then get {{OFFER_PACK_ARTICLE}} Offer Pack before you make an offer.</p>
     <div class="card p-5 sm:p-7">
       <form id="check-form" class="flex flex-wrap items-end gap-4" novalidate>
         <label class="block w-full sm:w-72">
@@ -208,14 +233,12 @@
   </section>
 
   <!-- ============================== TAB 2 ============================== -->
-  <section id="panel-explore" role="tabpanel" class="hidden pt-8">
+  <section id="panel-explore" role="tabpanel" aria-labelledby="tab-explore" class="hidden pt-6">
+    <p class="panel-intro">Not sure where to look yet? Set your budget and what matters to you, and compare {{N_AREAS}} London areas side by side.</p>
     <div class="card p-5 sm:p-7">
-      <div class="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 class="font-serif text-2xl font-semibold text-navy">Find areas that fit you</h2>
-        <p class="text-sm leading-relaxed text-slate-500">London areas (e.g. E15, SW11) with {{EXPLORER_MIN_SALES}}+ sales since {{RECENT_FROM_YEAR}}, so every figure is reliable. Tap a column to sort.</p>
-      </div>
+      <p class="text-[13px] leading-relaxed text-slate-500">London areas (e.g. E15, SW11) with {{EXPLORER_MIN_SALES}}+ sales since {{RECENT_FROM_YEAR}}, so every figure is reliable. Tap a column to sort.</p>
 
-      <div class="mt-5 flex flex-wrap items-center gap-2" aria-label="Quick start">
+      <div class="mt-4 flex flex-wrap items-center gap-2" aria-label="Quick start">
         <span class="mr-1 text-[13px] font-medium text-slate-500">Quick start:</span>
         <button type="button" class="preset" data-preset="commute">🚇 Easy commute</button>
         <button type="button" class="preset" data-preset="quiet">🌳 Quieter streets</button>
@@ -355,9 +378,6 @@
     for (const [id, on] of [["tab-check", isCheck], ["tab-explore", !isCheck]]) {
       const b = $(id);
       b.setAttribute("aria-selected", String(on));
-      b.classList.toggle("tab-active", on);
-      b.classList.toggle("border-transparent", !on);
-      b.classList.toggle("text-slate-500", !on);
     }
     if (!isCheck && !explore.loaded) loadExplore();
   }

@@ -247,6 +247,8 @@ def render_app_html() -> str:
         "{{N_SALES}}": f"{info.get('n_input_rows', 0):,}",
         "{{N_POSTCODES}}": f"{info.get('n_postcodes', 0):,}",
         "{{EXPLORER_MIN_SALES}}": str(EXPLORER_MIN_TX),
+        "{{N_AREAS}}": str(len(explorer_rows())) if deps.store is not None and deps.store.loaded else "London's",
+        "{{OFFER_PACK_ARTICLE}}": "an" if cfg["paywall"] else "a free",
         "{{RECENT_FROM_YEAR}}": str((info.get("window_recent_3y") or ["2024"])[0]),
         "{{PAYWALL_ENABLED}}": "true" if cfg["paywall"] else "false",
         "{{PAYMENTS_AVAILABLE}}": "true" if cfg["payments_available"] else "false",

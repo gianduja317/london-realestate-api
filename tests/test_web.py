@@ -23,7 +23,8 @@ def test_root_serves_app_to_browsers_and_json_to_api_clients(client):
 
 def test_app_route_offers_free_beta_offer_pack(client):
     r = client.get("/app")
-    assert r.status_code == 200 and "Area Explorer" in r.text
+    assert r.status_code == 200 and ">Find an area<" in r.text and ">Check a home<" in r.text
+    assert "compare 249 London areas side by side" in r.text and "get a free Offer Pack" in r.text
     assert "London Offer Pack" in r.text and "const PAYWALL = false;" in r.text and '"£7.99"' in r.text
     assert "/web/offer-pack.pdf" in r.text
     # retired: white-label field, one-page free PDF, blurred paywall rows
@@ -33,7 +34,7 @@ def test_app_route_offers_free_beta_offer_pack(client):
     assert ">London Property Intelligence</h1>" in r.text and "/static/hero-london.jpg" in r.text
     assert "London areas (e.g. E15, SW11) with 20+ sales since 2024" in r.text
     # explorer filters are plain-English chips; their names match the /web/explore.csv parameters
-    assert "Find areas that fit you" in r.text and 'data-preset="commute"' in r.text
+    assert 'data-preset="commute"' in r.text
     for name in ("max_price", "min_ptal", "min_epc", "max_crime", "min_cagr"):
         assert f'name="{name}"' in r.text, name
     assert "Min PTAL" not in r.text and "Min 5Y CAGR" not in r.text
