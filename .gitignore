@@ -6,7 +6,3 @@ data/raw_official/
 __pycache__/
 *.pyc
 .pytest_cache/
-# Never commit source data dumps
-*.RData
-*.rda
-*.rds

@@ -434,7 +434,7 @@ def postcode_attributes(onspd: pd.DataFrame, crime: pd.DataFrame, imd: pd.Series
 
 
 # ---------------------------------------------------------------------------
-# 5. Aggregation (same statistical definitions as the original build)
+# 5. Aggregation (statistical definitions)
 # ---------------------------------------------------------------------------
 def _iqr_ratio(x: pd.Series) -> float:
     x = x.dropna()

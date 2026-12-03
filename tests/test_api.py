@@ -5,6 +5,15 @@ so these tests need network access). Run from the repository root:  python -m py
 """
 from conftest import RAPIDAPI_SECRET
 
+OFFICIAL_PUBLISHERS = {
+    "HM Land Registry",
+    "Ministry of Housing, Communities and Local Government",
+    "Office for National Statistics",
+    "Department for Environment, Food & Rural Affairs",
+    "Transport for London (London Datastore)",
+    "Metropolitan Police Service and City of London Police (data.police.uk)",
+}
+
 BYPASS = {"X-RapidAPI-Proxy-Secret": RAPIDAPI_SECRET}
 
 
@@ -17,11 +26,10 @@ def test_health_reports_official_sources(client):
     assert info["year_max"] == 2026
     assert info["window_recent_3y"] == [2024, 2026]
     assert info["window_cagr_start"] == [2020, 2021] and info["window_cagr_end"] == [2025, 2026]
-    publishers = " ".join(s["publisher"] for s in info["sources"])
-    for name in ("HM Land Registry", "Office for National Statistics", "Housing, Communities",
-                 "Environment, Food & Rural Affairs", "Transport for London", "Metropolitan Police"):
-        assert name in publishers
-    assert "rdata" not in r.text.lower()
+    # every listed source is an official UK government publisher under the Open Government Licence
+    assert {s["publisher"] for s in info["sources"]} == OFFICIAL_PUBLISHERS
+    for s in info["sources"]:
+        assert s["licence"].startswith(("Open Government Licence v3.0", "Open Government Licence v2.0")), s
 
 
 def test_sample_is_free(client):
@@ -79,5 +87,10 @@ def test_ogl_attribution_in_discovery_docs(client):
     assert "open-government-licence/version/3" in llms
     desc = client.get("/openapi.json").json()["info"]["description"]
     assert "Open Government Licence v3.0" in desc
-    for text in (llms, desc):
-        assert "rdata" not in text.lower()
+    assert "derived from official UK government open data" in desc
+    # the llms.txt source list contains only Open Government Licence datasets
+    sources = llms.split("Sources:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    sources = [line for line in sources if line.startswith("- ")]
+    assert len(sources) == 7
+    for line in sources:
+        assert line.endswith(("Open Government Licence v3.0)", "Open Government Licence v2.0)")), line

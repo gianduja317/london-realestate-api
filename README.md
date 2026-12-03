@@ -177,7 +177,7 @@ cannot silently accept unpaid traffic.
 ## Local run (Windows PowerShell)
 
 ```powershell
-cd C:\Users\User\Desktop\london-realestate-api
+cd london-realestate-api
 py -3 -m venv .venv
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\.venv\Scripts\Activate.ps1
