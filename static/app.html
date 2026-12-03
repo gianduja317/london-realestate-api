@@ -61,16 +61,27 @@
                               .tab-icon { width: 2.75rem; height: 2.75rem; } }
   .panel-intro { margin-bottom: 1.25rem; max-width: 46rem; font-size: 15px; line-height: 1.65; color: #475569; }
   th[data-sort] { cursor: pointer; white-space: nowrap; }
-  .chips { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+  .chips .chip { width: 100%; height: 100%; min-height: 2.6rem; justify-content: center; text-align: center;
+                 line-height: 1.25; border-radius: .7rem; }
+  @media (min-width: 640px) {
+    .chips { display: flex; flex-wrap: wrap; }
+    .chips .chip { width: auto; height: auto; min-height: 0; border-radius: 9999px; }
+  }
   .chip { display: inline-flex; align-items: center; cursor: pointer; user-select: none; border-radius: 9999px;
           border: 1px solid #CBD5E1; background: #fff; padding: .4rem .85rem; font-size: .8125rem; font-weight: 500;
           color: #334155; transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s; }
   .chip:hover { border-color: #94A3B8; color: #0F172A; }
   .chip-input:checked + .chip { background: #0F172A; border-color: #0F172A; color: #fff; box-shadow: 0 1px 2px rgba(15,23,42,.15); }
   .chip-input:focus-visible + .chip { box-shadow: 0 0 0 3px rgba(15,23,42,.15); }
-  .preset { display: inline-flex; align-items: center; gap: .35rem; border-radius: 9999px; border: 1px solid #E2E8F0;
-            background: #F8F7F4; padding: .45rem .95rem; font-size: .8125rem; font-weight: 600; color: #0F172A;
+  .preset { display: flex; align-items: center; gap: .5rem; width: 100%; min-height: 2.75rem; border-radius: .75rem;
+            border: 1px solid #E2E8F0; background: #F8F7F4; padding: .5rem .75rem; text-align: left; line-height: 1.2;
+            font-size: .8125rem; font-weight: 600; color: #0F172A;
             transition: background-color .15s, border-color .15s, transform .15s; }
+  .preset-icon { flex: none; font-size: 1rem; line-height: 1; }
+  @media (min-width: 640px) {
+    .preset { display: inline-flex; width: auto; min-height: 0; border-radius: 9999px; padding: .45rem .95rem; gap: .4rem; }
+  }
   .preset:hover { border-color: #0F766E; background: #F0FDFA; transform: translateY(-1px); }
   .preset[aria-pressed="true"] { border-color: #0F766E; background: #CCFBF1; color: #115E59; }
   th[data-sort]:hover { color: #0F172A; }
@@ -236,12 +247,14 @@
   <section id="panel-explore" role="tabpanel" aria-labelledby="tab-explore" class="hidden pt-6">
     <p class="panel-intro">Not sure where to look yet? Set your budget and what matters to you, and compare {{N_AREAS}} London areas side by side.</p>
     <div class="card p-5 sm:p-7">
-      <div class="flex flex-wrap items-center gap-2" aria-label="Quick start">
-        <span class="mr-1 text-[13px] font-medium text-slate-500">Quick start:</span>
-        <button type="button" class="preset" data-preset="commute">🚇 Easy commute</button>
-        <button type="button" class="preset" data-preset="quiet">🌳 Quieter streets</button>
-        <button type="button" class="preset" data-preset="energy">💡 Lower energy bills</button>
-        <button type="button" class="preset" data-preset="value">💷 Best value</button>
+      <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3" role="group" aria-labelledby="quick-start-label">
+        <span id="quick-start-label" class="eyebrow sm:text-[13px] sm:font-medium sm:normal-case sm:tracking-normal">Quick start</span>
+        <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+          <button type="button" class="preset" data-preset="commute"><span class="preset-icon" aria-hidden="true">🚇</span>Easy commute</button>
+          <button type="button" class="preset" data-preset="quiet"><span class="preset-icon" aria-hidden="true">🌳</span>Quieter streets</button>
+          <button type="button" class="preset" data-preset="energy"><span class="preset-icon" aria-hidden="true">💡</span>Lower energy bills</button>
+          <button type="button" class="preset" data-preset="value"><span class="preset-icon" aria-hidden="true">💷</span>Best value</button>
+        </div>
       </div>
 
       <form id="filter-form" class="mt-6 grid gap-x-8 gap-y-6 border-t border-[#E2E8F0] pt-6 md:grid-cols-2 lg:grid-cols-3" novalidate>
