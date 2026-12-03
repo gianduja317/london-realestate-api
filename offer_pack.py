@@ -34,7 +34,7 @@ IMD_N_LSOA = 33755
 
 TYPE_SINGULAR = {"flat": "flat", "house": "house"}
 TYPE_PLURAL = {"flat": "flats and maisonettes", "house": "houses"}
-CONF_LABEL = {2: "High", 1: "Medium", 0: "Low"}
+CONF_LABEL = {2: "strong", 1: "moderate", 0: "limited"}   # strength of the sales evidence, not of a value
 EPC_BANDS = "ABCDEFG"
 EPC_C_MIN_SCORE = 69            # SAP 69-80 = band C
 
@@ -43,8 +43,11 @@ ALT_PTAL_TOL = 0.75
 ALT_CRIME_TOL = 0.10
 ALT_EPC_TOL = 3.0
 ALT_MAX = 5
+ALT_MAX_KM = 10.0            # cheaper areas must be within 10 km of the target outward code
 FLOOR_AREA_FLAG = 0.25
 NEWBUILD_FLAG = 0.25
+HVCTS_THRESHOLD = 2_000_000   # High Value Council Tax Surcharge (England, from April 2028)
+GROUND_RENT_CAP = 250         # proposed cap, draft Commonhold and Leasehold Reform Bill
 TREND_MIN_SALES = 5
 
 
@@ -122,26 +125,32 @@ def _benchmark(pc_rec, out_rec, t: str, outward: str) -> dict:
         }
         if fb:
             b.update(n_sales=int(_g(out_rec, f"n_tx_3y_{t}") or 0), n_postcodes=None, radius_m=None)
+        b["fallback_reason"] = "few_nearby" if fb else None
         return b
     if out_rec and _g(out_rec, f"pp_p50_{t}") is not None:
         return {"p25": _g(out_rec, f"pp_p25_{t}"), "p50": _g(out_rec, f"pp_p50_{t}"),
                 "p75": _g(out_rec, f"pp_p75_{t}"), "confidence": 0, "fallback": True,
-                "n_sales": int(_g(out_rec, f"n_tx_3y_{t}") or 0), "n_postcodes": None, "radius_m": None}
-    raise OfferPackNotFound(f"Not enough recent {TYPE_PLURAL[t]} sales in {outward} to build an Offer Pack.")
+                "n_sales": int(_g(out_rec, f"n_tx_3y_{t}") or 0), "n_postcodes": None, "radius_m": None,
+                "fallback_reason": "no_postcode_sales" if not pc_rec else "few_nearby"}
+    raise OfferPackNotFound(f"Not enough recent {TYPE_SINGULAR[t]} sales in {outward} to build an Offer Pack.")
 
 
-def _confidence_reason(b: dict, t: str, outward: str, window: str) -> str:
+def _confidence_reason(b: dict, t: str, outward: str, window: str, postcode: str = "") -> str:
     if b["fallback"]:
-        return (f"Too few recent {TYPE_PLURAL[t]} sales in postcodes near this one, so the range uses all "
-                f"{b['n_sales']:,} {TYPE_SINGULAR[t]} sales in {outward} ({window}). Treat it as a broad guide.")
+        if b.get("fallback_reason") == "no_postcode_sales":
+            lead = f"There are no recorded sales at {postcode or 'this postcode'} since 2019"
+        else:
+            lead = f"Too few recent {TYPE_SINGULAR[t]} sales in postcodes near this one"
+        return (f"{lead}, so the range uses all {b['n_sales']:,} {TYPE_SINGULAR[t]} sales in {outward} ({window}). "
+                "Treat it as a broad guide.")
     spread = (b["p75"] - b["p25"]) / b["p50"] if b["p50"] else None
     txt = (f"{b['n_sales']:,} recent {TYPE_SINGULAR[t]} sales pooled from {b['n_postcodes']} nearby postcodes "
            f"within {b['radius_m']:,.0f} m ({window})")
     if spread is not None:
         txt += f"; the middle half of £/m² spans {spread:.0%} of the median"
-    rule = {2: ". High = at least 30 sales within 800 m and a spread of 25% or less.",
-            1: ". Medium = at least 15 sales within 1.5 km.",
-            0: ". Low = fewer than 15 sales within 1.5 km."}[b["confidence"]]
+    rule = {2: ". Strong = at least 30 sales within 800 m and a spread of 25% or less.",
+            1: ". Moderate = at least 15 sales within 1.5 km.",
+            0: ". Limited = fewer than 15 sales within 1.5 km."}[b["confidence"]]
     return txt + rule
 
 
@@ -178,7 +187,11 @@ def _outward_records(store) -> List[Tuple[str, Dict[str, Any]]]:
     return _alt_cache["rows"]
 
 
-def _alternatives(store, out_rec, outward: str, t: str, b: dict, area: float) -> List[dict]:
+def _alternatives(store, out_rec, outward: str, t: str, area: float) -> Tuple[Optional[float], List[dict]]:
+    """Cheaper outward codes, compared like for like: outward-code median vs outward-code median."""
+    base = _g(out_rec, f"pp_p50_{t}")
+    if base is None:
+        return None, []
     tgt_ptal, tgt_crime, tgt_epc = (_g(out_rec, "ptal_mean"), _g(out_rec, "crime_total_mean"),
                                     _g(out_rec, "epc_current_eff_mean"))
     tlat, tlon = _g(out_rec, "lat"), _g(out_rec, "long")
@@ -187,7 +200,10 @@ def _alternatives(store, out_rec, outward: str, t: str, b: dict, area: float) ->
         if key == outward or (_g(r, f"n_tx_3y_{t}") or 0) < ALT_MIN_SALES:
             continue
         p50 = _g(r, f"pp_p50_{t}")
-        if p50 is None or p50 >= b["p50"]:
+        if p50 is None or p50 >= base:
+            continue
+        d = _haversine_km(tlat, tlon, _g(r, "lat"), _g(r, "long"))
+        if d is None or d > ALT_MAX_KM:
             continue
         ptal, crime, epc = _g(r, "ptal_mean"), _g(r, "crime_total_mean"), _g(r, "epc_current_eff_mean")
         if tgt_ptal is not None and (ptal is None or abs(ptal - tgt_ptal) > ALT_PTAL_TOL):
@@ -197,101 +213,137 @@ def _alternatives(store, out_rec, outward: str, t: str, b: dict, area: float) ->
         if tgt_epc is not None and (epc is None or epc < tgt_epc - ALT_EPC_TOL):
             continue
         out.append({
-            "outward_code": key, "median_price_per_sqm": round(p50), "saving_gbp": _round_price((b["p50"] - p50) * area),
-            "saving_pct": round((p50 / b["p50"] - 1) * 100, 1), "ptal": None if ptal is None else round(ptal, 1),
+            "outward_code": key, "median_price_per_sqm": round(p50), "saving_gbp": _round_price((base - p50) * area),
+            "saving_pct": round((p50 / base - 1) * 100, 1), "ptal": None if ptal is None else round(ptal, 1),
             "crime_per_year": None if crime is None else round(crime), "epc_efficiency": None if epc is None else round(epc, 1),
             "sales_3y": int(_g(r, f"n_tx_3y_{t}") or 0),
-            "distance_km": None if (d := _haversine_km(tlat, tlon, _g(r, "lat"), _g(r, "long"))) is None else round(d, 1),
+            "distance_km": round(d, 1),
         })
     out.sort(key=lambda a: (-a["saving_gbp"], a["outward_code"]))
-    return out[:ALT_MAX]
+    return base, out[:ALT_MAX]
 
 
 def _questions(ctx: dict) -> List[dict]:
-    """Rule-based, all phrased as questions. Each item: topic, question, why."""
+    """Rule-based, all phrased as questions, most important first.
+
+    Each item: topic, question, why, priority (1 = must keep). The list is ordered by priority (stable within a
+    priority), so when the PDF runs out of space it drops the least important questions, never the letting,
+    EPC or building-safety ones.
+    """
     t, b, inp = ctx["type"], ctx["benchmark"], ctx["input"]
     q: List[dict] = []
+    letting = inp.get("intent") == "let"
+    leasehold = t == "flat" or inp.get("tenure") in ("leasehold", "share_of_freehold")
 
-    def add(topic, question, why):
-        q.append({"topic": topic, "question": question, "why": why})
+    def add(priority, topic, question, why):
+        q.append({"topic": topic, "question": question, "why": why, "priority": priority})
 
-    pos = ctx["position"]["band"]
-    if pos == "above":
-        add("Price", "Which recent sold prices (not asking prices) for similar homes nearby support this asking "
-                     "price, and what features justify paying more per m² than most nearby sales?",
-            "The asking price per m² is above the upper quartile of recent nearby sales.")
-    elif pos == "below":
-        add("Price", "Is there a reason the asking price is below most nearby sales per m², such as condition, "
-                     "lease length, a structural issue, or a need for a quick sale?",
-            "The asking price per m² is below the lower quartile of recent nearby sales.")
-    else:
-        add("Price", "Which recent sold prices for similar homes nearby was the asking price based on, and has it "
-                     "been reduced since the property was listed?",
-            "Knowing the agent's own comparables helps you test the range on page 1.")
-
-    fa_ref = ctx["floor_area_reference"]
-    if fa_ref and inp["floor_area"] > fa_ref * (1 + FLOOR_AREA_FLAG):
-        add("Floor area", "Where does the stated floor area come from (EPC, measured survey or floor plan), and "
-                          "does it include any loft, basement, garage or outbuilding space?",
-            f"{inp['floor_area']:.0f} m² is more than 25% above the typical {fa_ref:.0f} m² for "
-            f"{TYPE_PLURAL[t]} here, so £/m² comparisons depend on how it was measured.")
-
-    tenure = inp.get("tenure")
-    if t == "flat" or tenure in ("leasehold", "share_of_freehold"):
-        add("Lease", "How many years remain on the lease, and has the seller served or received notice to extend it?",
-            "Leases under about 80 years usually cost more to extend and can be harder to mortgage.")
-        add("Lease", "What are the ground rent and its review terms, and what were the service charges for each of "
-                     "the last three years, including the reserve fund balance?",
-            "Rising charges and low reserves often lead to large one-off bills.")
-        add("Building", "Are any major works planned or Section 20 notices issued, and is there an EWS1 form or "
-                        "other confirmation about the external wall materials?",
-            "Major works and cladding remediation are common reasons for delayed or failed purchases.")
-
-    if ctx["epc_box"]:
+    # -- 1: legal blockers and the core price question -------------------------
+    if ctx["epc_let_blocked"]:
+        add(1, "Energy", f"Is a valid exemption registered on the PRS Exemptions Register, and what works and cost "
+                         f"would bring the home from EPC {inp['epc_rating']} to at least E now and C by 2030?",
+            "Homes rated F or G cannot legally be let under the current minimum (EPC E) without a registered "
+            "exemption.")
+    elif ctx["epc_box"]:
         rating = inp.get("epc_rating")
-        add("Energy", ("What works would take the home from EPC " + rating + " to C, have any been quoted, and "
-                       "which of the certificate's recommendations have already been done?") if rating else
+        add(1, "Energy", ("What works would take the home from EPC " + rating + " to C, have any been quoted, and "
+                          "which have been done since 1 October 2025?") if rating else
             "What is the current EPC rating, what works would take it to C, and have any been quoted?",
             "Planned minimum EPC C for rented homes from 1 October 2030 (see the box below).")
 
-    if (ctx["share_newbuild"] or 0) >= NEWBUILD_FLAG:
-        add("New-build", "Is this a new-build or recent conversion, and how have resale prices in the development "
-                         "compared with the original prices paid?",
-            f"About {ctx['share_newbuild']:.0%} of recent sales here were new-builds, which often sell at a premium "
-            "that may not hold on resale.")
+    pos = ctx["position"]["band"]
+    if pos == "above":
+        add(1, "Price", "Which recent sold prices (not asking prices) for similar homes nearby support this asking "
+                        "price, and what features justify paying more per m² than most nearby sales?",
+            "The asking price per m² is above the upper quartile of recent nearby sales.")
+    elif pos == "below":
+        add(1, "Price", "Is there a reason the asking price is below most nearby sales per m², such as condition, "
+                        "lease length, a structural issue, or a need for a quick sale?",
+            "The asking price per m² is below the lower quartile of recent nearby sales.")
+    else:
+        add(1, "Price", "Which recent sold prices for similar homes nearby was the asking price based on, and has it "
+                        "been reduced since the property was listed?",
+            "Knowing the agent's own comparables helps you test the range on page 1.")
 
-    cagr, disp_score = ctx["cagr_5y_pct"], ctx["dispersion_score"]
-    if cagr is not None and cagr < 0:
-        add("Market", "How long has the property been on the market, how many viewings and offers has it had, and has "
-                      "the price been reduced?",
-            f"£/m² in {ctx['outward']} has changed by {cagr:+.1f}% a year over five years.".replace("-", "−"))
-    elif disp_score is not None and disp_score < 25:
-        add("Market", "What makes this home different from others nearby that sold for much less or much more per m²?",
-            f"Prices per m² in {ctx['outward']} vary more than in three quarters of London.")
+    if letting:
+        add(1, "Tenancy", "Is the home sold with a tenant in place? If so, when did the tenancy start, what is the "
+                          "rent, are there arrears, is the deposit protected, and when was the rent last increased?",
+            "Since 1 May 2026 (Renters' Rights Act) section 21 is abolished and tenancies are periodic; a landlord "
+            "who wants to sell must use the new sale ground, not in a tenancy's first 12 months, with 4 months' notice.")
+        add(1, "Compliance", "Are the gas safety certificate, electrical safety report (EICR), smoke and carbon "
+                             "monoxide alarms, and any borough licence (selective, additional or HMO) in place?",
+            "Gaps pass to the new landlord, and many London boroughs run their own licensing schemes.")
 
-    if b["confidence"] == 0:
-        add("Evidence", f"Can the agent share recent sold prices for {TYPE_PLURAL[t]} of a similar size within "
-                        "walking distance?",
-            "Few comparable sales nearby, so page 1 relies on a wider area.")
+    if leasehold:
+        add(1, "Lease", "How many years remain on the lease, and has the seller served or received notice to extend it?",
+            "Leases under about 80 years usually cost more to extend and can be harder to mortgage.")
+        add(1, "Building safety", "Is the building at least 11 m or 5 storeys high? If so, is there a Landlord's "
+                                  "Certificate, a Leaseholder Deed of Certificate and a PAS 9980 fire risk appraisal "
+                                  "of the external walls (or an EWS1 form)?",
+            "These decide who pays for any remediation and whether lenders will lend.")
 
-    crime_score = ctx["percentiles"].get("crime_total_mean", {}).get("score")
-    if crime_score is not None and crime_score < 10:
-        add("Safety", "What security does the property have (entry system, locks, lighting), and has the seller made "
-                      "any insurance claims for break-ins or damage?",
-            "Recorded crime in this local area is among the highest 10% of London postcodes.")
-
-    if inp.get("intent") == "let":
-        add("Letting", "What rent have similar homes in the building or street achieved recently, and are there "
-                       "any restrictions on letting in the lease or title?",
+    # -- 2: costs, disclosure, size ------------------------------------------
+    if leasehold:
+        add(2, "Lease", f"What is the ground rent and its review terms (is it above £{GROUND_RENT_CAP} a year?), and "
+                        "what were the service charges for the last three years, including the reserve fund?",
+            f"A draft bill would cap most existing ground rents at £{GROUND_RENT_CAP} a year (subject to Parliament); "
+            "rising charges and low reserves often lead to large one-off bills.")
+    if inp["asking_price"] >= HVCTS_THRESHOLD:
+        add(1, "Tax", "Which band of the High Value Council Tax Surcharge would apply to this home, based on its "
+                      "2026 value?",
+            "From April 2028 homes in England valued above £2 million are due to pay £2,500 to £7,500 a year on top "
+            "of council tax (design still under consultation).")
+    add(2, "Disclosure", "Can the agent provide the full material information for this listing (Parts A to C), "
+                         "including tenure, council tax band, charges, and any building safety or flood risk issues?",
+        "Agents are expected to disclose this information under National Trading Standards guidance.")
+    if leasehold:
+        add(2, "Building", "Are any major works planned or Section 20 notices issued?",
+            "Major works are a common reason for delayed or failed purchases.")
+    fa_ref = ctx["floor_area_reference"]
+    if fa_ref and inp["floor_area"] > fa_ref * (1 + FLOOR_AREA_FLAG):
+        add(2, "Floor area", "Where does the stated floor area come from (EPC, measured survey or floor plan), and "
+                             "does it include any loft, basement, garage or outbuilding space?",
+            f"{inp['floor_area']:.0f} m² is more than 25% above the typical {fa_ref:.0f} m² for "
+            f"{TYPE_PLURAL[t]} here, so £/m² comparisons depend on how it was measured.")
+    if letting:
+        add(2, "Letting", "What rent have similar homes in the building or street achieved recently, and are there "
+                          "any restrictions on letting in the lease or title?",
             "Rental demand and lease restrictions decide whether the numbers work for a let.")
 
-    add("Sale", "Why is the seller moving, is there an onward chain, and what timescale are they hoping for?",
+    # -- 3: market context ------------------------------------------------------
+    if (ctx["share_newbuild"] or 0) >= NEWBUILD_FLAG:
+        add(3, "New-build", "Is this a new-build or recent conversion, and how have resale prices in the development "
+                            "compared with the original prices paid?",
+            f"About {ctx['share_newbuild']:.0%} of recent sales here were new-builds, which often sell at a premium "
+            "that may not hold on resale.")
+    cagr, disp_score = ctx["cagr_5y_pct"], ctx["dispersion_score"]
+    if cagr is not None and cagr < 0:
+        add(3, "Market", "How long has the property been on the market, how many viewings and offers has it had, and "
+                         "has the price been reduced?",
+            f"£/m² in {ctx['outward']} has changed by {cagr:+.1f}% a year over five years.".replace("-", "−"))
+    elif disp_score is not None and disp_score < 25:
+        add(3, "Market", "What makes this home different from others nearby that sold for much less or much more "
+                         "per m²?",
+            f"Prices per m² in {ctx['outward']} vary more than in three quarters of London.")
+    if b["confidence"] == 0:
+        add(3, "Evidence", f"Can the agent share recent sold prices for {TYPE_PLURAL[t]} of a similar size within "
+                           "walking distance?",
+            "Limited comparable sales nearby, so page 1 relies on a wider area.")
+    crime_score = ctx["percentiles"].get("crime_total_mean", {}).get("score")
+    if crime_score is not None and crime_score < 10:
+        add(3, "Safety", "What security does the property have (entry system, locks, lighting), and has the seller "
+                         "made any insurance claims for break-ins or damage?",
+            "Recorded crime in this local area is among the highest 10% of London postcodes.")
+
+    # -- 4: negotiation context -------------------------------------------------
+    add(4, "Sale", "Why is the seller moving, is there an onward chain, and what timescale are they hoping for?",
         "Chain position and timing often matter as much as price in negotiation.")
-    add("Sale", "Have any offers been made or rejected so far, and at what level relative to the asking price?",
+    add(4, "Sale", "Have any offers been made or rejected so far, and at what level relative to the asking price?",
         "Tells you how the seller has responded to the market so far.")
     if len(q) < 8:
-        add("Costs", "What are the annual council tax band, typical energy bills and any shared or estate charges?",
+        add(4, "Costs", "What are the annual council tax band, typical energy bills and any shared or estate charges?",
             "Running costs affect what the home is worth to you.")
+    q.sort(key=lambda x: x["priority"])  # stable: keeps the order above within each priority
     return q[:10]
 
 
@@ -356,6 +408,7 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any]) -> dic
     area_epc = _g(site, "epc_current_eff_mean")
     epc_box = (epc_rating in ("D", "E", "F", "G") or inp.get("intent") == "let"
                or (not epc_rating and area_epc is not None and area_epc < EPC_C_MIN_SCORE))
+    epc_let_blocked = inp.get("intent") == "let" and epc_rating in ("F", "G")
 
     fa_ref = _g(pc_rec, f"tfarea_median_{t}") or _g(out_rec, f"tfarea_median_{t}")
     share_nb = _g(pc_rec, "share_newbuild") if pc_rec and (_g(pc_rec, "n_tx_3y") or 0) >= 5 else _g(out_rec, "share_newbuild")
@@ -372,7 +425,7 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any]) -> dic
                      "gap_gbp": _round_price(asking - mid) if abs(asking - mid) >= 500 else 0,
                      "gap_pct": round((asking_ppsqm / b["p50"] - 1) * 100, 1)},
         "confidence": {"level": b["confidence"], "label": CONF_LABEL[b["confidence"]],
-                       "reason": _confidence_reason(b, t, outward, window)},
+                       "reason": _confidence_reason(b, t, outward, window, pc["formatted"])},
         "price_per_sqm_table": table,
         "trend": {"series": series, "last_year_partial": last_partial, "through": through,
                   "type_change": trend_change},
@@ -382,11 +435,12 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any]) -> dic
         "share_newbuild": share_nb,
         "floor_area_reference": fa_ref,
         "epc_box": epc_box,
+        "epc_let_blocked": epc_let_blocked,
         "area_epc_efficiency": area_epc,
         "windows": {"recent": rw, "cagr_start": info.get("window_cagr_start"), "cagr_end": info.get("window_cagr_end")},
         "data_through": through,
     }
-    ctx["alternatives"] = _alternatives(store, out_rec, outward, t, b, area)
+    ctx["alternatives_base_p50"], ctx["alternatives"] = _alternatives(store, out_rec, outward, t, area)
     ctx["questions"] = _questions(ctx)
     return ctx
 
@@ -450,6 +504,11 @@ class _Doc:
         self.pdf.multi_cell(w, lh, s, align="L")
         return self.pdf.get_y()
 
+    def measure(self, w, lh, s, size=8.5, bold=False) -> float:
+        """Height a para() call would take, without drawing it."""
+        self.font(size, bold)
+        return len(self.pdf.multi_cell(w, lh, s, align="L", dry_run=True, output="LINES")) * lh
+
     def page(self, n: int, title: str) -> float:
         c, pdf, M = self.c, self.pdf, self.M
         pdf.add_page()
@@ -484,12 +543,22 @@ class _Doc:
                   f"{_fmt(inp['asking_price'], 'gbp')} ({_fmt(c['asking_price_per_sqm'], 'gbp')}/m²)"
                   + ("".join(" · " + e for e in extras)), 10.5, True, INK)
         y += 10
+        if c.get("epc_let_blocked"):
+            msg = (f"EPC {inp['epc_rating']}: this home cannot legally be let today unless a valid exemption is "
+                   "registered on the PRS Exemptions Register (current minimum for rented homes: EPC E). "
+                   "See page 3 before you make an offer.")
+            h = self.measure(cw - 8, 3.9, msg, 8.2, True) + 4
+            pdf.set_fill_color(254, 226, 226)
+            pdf.set_draw_color(*CONF_COLOUR[0])
+            pdf.rect(M, y - 2, cw, h, style="DF")
+            self.para(M + 4, y, cw - 8, 3.9, msg, 8.2, True, CONF_COLOUR[0])
+            y += h + 2
 
         # Range box
         pdf.set_fill_color(*LIGHT)
         pdf.set_draw_color(*RULE)
         pdf.rect(M, y, cw, 38, style="DF")
-        self.text(M + 5, y + 4, cw - 60, 4.5, "Typical price range for this home", 9, True, SLATE)
+        self.text(M + 5, y + 4, cw - 60, 4.5, "Typical range for similar homes sold nearby", 9, True, SLATE)
         self.text(M + 5, y + 12, cw - 60, 12, f"{_fmt(r['low'], 'gbp')} – {_fmt(r['high'], 'gbp')}", 25, True, NAVY)
         src = "outward-code" if b["fallback"] else "nearby"
         self.para(M + 5, y + 26, cw - 62, 3.8,
@@ -499,7 +568,7 @@ class _Doc:
         bx, bw = M + cw - 52, 47
         pdf.set_fill_color(*CONF_COLOUR[conf["level"]])
         pdf.rect(bx, y + 5, bw, 11, style="F", round_corners=True, corner_radius=2)
-        self.text(bx, y + 7.5, bw, 6, f"{conf['label']} confidence", 10.5, True, (255, 255, 255), "C")
+        self.text(bx, y + 7.5, bw, 6, f"Evidence: {conf['label']}", 10.5, True, (255, 255, 255), "C")
         self.text(bx, y + 19, bw, 4, f"{b['n_sales']:,} sales", 9, True, INK, "C")
         self.text(bx, y + 24, bw, 4, "outward-code fallback" if b["fallback"]
                   else f"{b['n_postcodes']} postcodes · ≤{b['radius_m']:,.0f} m", 7.5, False, SLATE, "C")
@@ -538,7 +607,7 @@ class _Doc:
             gap_txt = (f"The asking price is {_fmt(abs(gap), 'gbp')} ({abs(pos['gap_pct']):.1f}%) "
                        f"{'above' if gap > 0 else 'below'} the middle of the range")
         y = self.para(M, y, cw, 5.2, f"{gap_txt}, {pos['text']}.", 10.5, True, NAVY) + 1.5
-        y = self.para(M, y, cw, 4, "Confidence: " + conf["reason"], 8, False, SLATE) + 5
+        y = self.para(M, y, cw, 4, "Evidence: " + conf["reason"], 8, False, SLATE) + 5
 
         # £/m² table
         y = self.h2(y, f"Sold £/m², {TYPE_PLURAL[c['type']]}, {c['windows']['recent'][0]}–{c['windows']['recent'][1]}")
@@ -667,11 +736,10 @@ class _Doc:
         y = self.h2(y, f"Cheaper areas with similar transport, crime and EPC ({TYPE_PLURAL[c['type']]})")
         alts = c["alternatives"]
         if not alts:
-            y = self.para(M, y, cw, 4.2, f"None found: {c['outward']} is already among the cheapest places for "
-                          f"{TYPE_PLURAL[c['type']]} with this level of transport access, crime and energy efficiency. "
-                          f"No outward code with at least {ALT_MIN_SALES} recent {TYPE_SINGULAR[c['type']]} sales is "
-                          f"cheaper per m² while matching PTAL within ±{ALT_PTAL_TOL}, crime within +10% and EPC "
-                          f"within −3 points.", 8.5)
+            y = self.para(M, y, cw, 4.2, f"None found within {ALT_MAX_KM:.0f} km: no outward code within "
+                          f"{ALT_MAX_KM:.0f} km of {c['outward']} with at least {ALT_MIN_SALES} recent "
+                          f"{TYPE_SINGULAR[c['type']]} sales has a lower median £/m² than {c['outward']} while matching "
+                          f"PTAL within ±{ALT_PTAL_TOL}, crime within +10% and EPC within −3 points.", 8.5)
         else:
             cols = [("Outward code", 26, "L"), ("Median £/m²", 26, "R"), ("Same size, saving", 34, "R"),
                     ("PTAL", 16, "R"), ("Crime / yr", 22, "R"), ("EPC", 16, "R"), ("Sales", 18, "R"),
@@ -693,54 +761,84 @@ class _Doc:
                     pdf.cell(w, 6.4, v, border="B", align=al)
                 y += 6.4
             y = self.para(M, y + 1.5, cw, 3.6,
-                          f"Saving = difference in median {TYPE_SINGULAR[c['type']]} £/m² × your floor area, versus the "
-                          f"nearby benchmark. Filters vs {c['outward']}: PTAL within ±{ALT_PTAL_TOL}, recorded crime at "
-                          f"most 10% higher, mean EPC efficiency at most 3 points lower, ≥{ALT_MIN_SALES} recent sales. "
-                          "Distance is between outward-code centres.", 7, False, SLATE)
+                          f"Saving = difference between each area's median {TYPE_SINGULAR[c['type']]} £/m² and the "
+                          f"{c['outward']} median ({_fmt(c['alternatives_base_p50'], 'gbp')}/m²) × your floor area. "
+                          f"Filters vs {c['outward']}: within {ALT_MAX_KM:.0f} km, PTAL within ±{ALT_PTAL_TOL}, recorded "
+                          f"crime at most 10% higher, mean EPC efficiency at most 3 points lower, ≥{ALT_MIN_SALES} recent "
+                          "sales. Distance is between outward-code centres.", 7, False, SLATE)
 
     # -- page 3 -------------------------------------------------------------
+    def _epc_box_text(self):
+        c = self.c
+        if c.get("epc_let_blocked"):
+            return (f"EPC {c['input']['epc_rating']}: cannot be let without an exemption",
+                    "Under the current minimum energy efficiency standard a privately rented home in England and "
+                    "Wales must be EPC E or better, unless a valid exemption is registered on the PRS Exemptions "
+                    "Register. Letting an F or G home without one can lead to a civil penalty. The government also "
+                    "plans to raise the minimum to EPC C from 1 October 2030 (subject to Parliament). Ask what works "
+                    "are needed and what they cost, and get quotes before you agree a price.")
+        return ("Planned minimum EPC C for rented homes from 1 October 2030",
+                "The government plans to require privately rented homes in England and Wales to reach EPC C, or "
+                "register an exemption, from 1 October 2030 (subject to parliamentary approval). Required landlord "
+                "spending is capped at £10,000 per property, lower for homes worth under £100,000, and qualifying "
+                "work done from 1 October 2025 counts. Proposed penalties go up to £30,000. Reformed EPC metrics "
+                "mean today's letter rating may not carry over directly. If you might let this home, ask what "
+                "reaching C would involve and cost before you agree a price.")
+
+    def _question_h(self, q) -> float:
+        cw = self.cw
+        return (3.6 + self.measure(cw - 8, 4.0, q["question"], 8.6, True)
+                + 0.2 + self.measure(cw - 8, 3.4, q["why"], 7.2) + 1.8)
+
     def page3(self):
         c, pdf, M, cw = self.c, self.pdf, self.M, self.cw
         y = self.page(3, "Questions for the estate agent")
-        y = self.para(M, y - 1, cw, 3.8, "Chosen for this home from the figures on pages 1 and 2. Ask for answers in "
-                      "writing, and ask your conveyancer to check the legal ones.", 7.8, False, SLATE) + 2.5
-        qs = c["questions"][:8] if c["epc_box"] else c["questions"]
+        y = self.para(M, y - 1, cw, 3.8, "Chosen for this home from the figures on pages 1 and 2, most important "
+                      "first. Ask for answers in writing, and ask your conveyancer to check the legal ones.",
+                      7.8, False, SLATE) + 2.5
+        rw = c["windows"]["recent"]
+        method = (f"Prices are HM Land Registry standard residential sales ({rw[0]}–{rw[1]}), with floor areas from "
+                  "linked EPC certificates (postcode × type median where no certificate matched). Flats include "
+                  "maisonettes; houses are detached, semi-detached and terraced. The nearby benchmark pools up to "
+                  "20 postcodes within 1.5 km that each have at least 3 recent sales of the same type, weighting "
+                  "sales by 1 / (1 + (distance / 250 m)²). With fewer than 5 pooled sales it falls back to the "
+                  "outward code. Public transport access uses TfL's 2015 PTAL grid, the latest bulk release. "
+                  "Crime is annualised data.police.uk recorded crime for the local area (LSOA), excluding "
+                  "anti-social behaviour. Regulatory notes summarise published government plans as of 2026 and are "
+                  "not legal advice. No individual sale, address or listing appears in this pack.")
+        footer_top = 259
+        box = self._epc_box_text() if c["epc_box"] else None
+        box_h = (self.measure(cw - 8, 3.7, box[1], 7.5) + 11 + 5) if box else 0
+        bottom = footer_top - 3 - 7.5 - self.measure(cw, 3.7, method, 7.1) - box_h
+        # questions arrive sorted by priority; keep as many as fit, in order
+        qs, yy = [], y
+        for q in c["questions"]:
+            h = self._question_h(q)
+            if yy + h > bottom and qs:
+                break
+            qs.append(q)
+            yy += h
+        self.questions_shown = len(qs)
         for i, q in enumerate(qs, 1):
             self.text(M, y, 8, 4.5, f"{i}.", 8.8, True, NAVY)
-            self.text(M + 8, y, 30, 4, q["topic"].upper(), 6.3, True, TEAL)
+            self.text(M + 8, y, 40, 4, q["topic"].upper(), 6.3, True, TEAL)
             y = self.para(M + 8, y + 3.6, cw - 8, 4.0, q["question"], 8.6, True, INK)
             y = self.para(M + 8, y + 0.2, cw - 8, 3.4, q["why"], 7.2, False, SLATE) + 1.8
 
-        if c["epc_box"]:
+        if box:
             y += 1
-            h = 28
-            pdf.set_fill_color(254, 243, 199)
-            pdf.set_draw_color(*AMBER)
+            h = box_h - 5
+            blocked = c.get("epc_let_blocked")
+            pdf.set_fill_color(*((254, 226, 226) if blocked else (254, 243, 199)))
+            pdf.set_draw_color(*(CONF_COLOUR[0] if blocked else AMBER))
             pdf.rect(M, y, cw, h, style="DF")
-            self.text(M + 4, y + 3, cw - 8, 5, "Planned minimum EPC C for rented homes from 1 October 2030", 9.5, True,
-                      (120, 53, 15))
-            self.para(M + 4, y + 8.5, cw - 8, 3.7,
-                      "In January 2026 the government confirmed plans for privately rented homes in England and Wales "
-                      "to reach EPC C, or register an exemption, from 1 October 2030, with required landlord spending "
-                      "capped at £10,000 per property. The standard is subject to parliamentary approval and will use "
-                      "reformed EPC metrics, so today's letter rating may not carry over directly. If you might let "
-                      "this home, ask what reaching C would involve and cost before you agree a price.",
-                      7.5, False, INK)
+            self.text(M + 4, y + 3, cw - 8, 5, box[0], 9.5, True, CONF_COLOUR[0] if blocked else (120, 53, 15))
+            self.para(M + 4, y + 8.5, cw - 8, 3.7, box[1], 7.5, False, INK)
             y += h + 4
 
         y = self.h2(y, "Method and limits")
-        rw = c["windows"]["recent"]
-        y = self.para(M, y, cw, 3.7,
-                      f"Prices are HM Land Registry standard residential sales ({rw[0]}–{rw[1]}), with floor areas from "
-                      "linked EPC certificates (postcode × type median where no certificate matched). Flats include "
-                      "maisonettes; houses are detached, semi-detached and terraced. The nearby benchmark pools up to "
-                      "20 postcodes within 1.5 km that each have at least 3 recent sales of the same type, weighting "
-                      "sales by 1 / (1 + (distance / 250 m)²). With fewer than 5 pooled sales it falls back to the "
-                      "outward code. Public transport access uses TfL's 2015 PTAL grid, the latest bulk release. "
-                      "Crime is annualised data.police.uk recorded crime for the local area (LSOA), excluding "
-                      "anti-social behaviour. No individual sale, address or listing appears in this pack.",
-                      7.1, False, INK)
-        y = max(y + 3, 259)
+        y = self.para(M, y, cw, 3.7, method, 7.1, False, INK)
+        y = max(y + 3, footer_top)
         pdf.set_draw_color(*RULE)
         pdf.line(M, y, self.W - M, y)
         y = self.para(M, y + 1.5, cw, 4, DISCLAIMER, 8, True, NAVY)
@@ -748,6 +846,7 @@ class _Doc:
                   "Sources: HM Land Registry Price Paid Data; MHCLG Energy Performance of Buildings Data; ONS Postcode "
                   "Directory; English Indices of Deprivation 2025; DEFRA PM2.5; data.police.uk; TfL PTAL 2015 (Open "
                   "Government Licence v2.0). " + self.attribution.replace("(c)", "©"), 5.8, False, SLATE)
+        self.page3_bottom = self.pdf.get_y()
 
     def render(self) -> bytes:
         self.page1()

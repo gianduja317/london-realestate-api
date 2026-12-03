@@ -17,8 +17,8 @@ provider's API or a signed webhook record (never trust the client), and must be 
 Environment
   PAYWALL_ENABLED     true/false (default false)
   PAYMENT_PROVIDER    registered provider name (default: none)
-  CHECKOUT_URL        optional static checkout link shown as a call to action while locked
-                      (STRIPE_CHECKOUT_URL is still read as a legacy alias)
+  CHECKOUT_URL        optional static checkout link shown while locked, and only when a provider
+                      is registered (STRIPE_CHECKOUT_URL is still read as a legacy alias)
 """
 from __future__ import annotations
 
@@ -67,6 +67,13 @@ def get_provider() -> Optional[PaymentProvider]:
 
 
 def static_checkout_url() -> str:
+    """Optional static checkout link, exposed ONLY while a real provider is registered.
+
+    Without a provider nothing can verify a purchase, so showing a pay link would take money for a
+    product that can never be unlocked.
+    """
+    if get_provider() is None:
+        return ""
     return (os.getenv("CHECKOUT_URL") or os.getenv("STRIPE_CHECKOUT_URL") or "").strip()
 
 
@@ -85,7 +92,7 @@ def access_for(product: str, token: Optional[str]) -> Access:
         return Access(True, "free_beta")
     provider = get_provider()
     if provider is None:
-        return Access(False, "locked", "Payments are not available yet.", static_checkout_url() or None)
+        return Access(False, "locked", "Payments are not available yet.", None)
     if token and provider.verify(token, product):
         return Access(True, "paid")
     return Access(False, "locked", "Payment required.", static_checkout_url() or None)

@@ -38,7 +38,9 @@ services:
         value: "false"
       - key: PAYMENT_PROVIDER        # name of a provider registered in payments.py (none ships yet)
         sync: false
-      - key: CHECKOUT_URL            # optional static checkout link shown while the Offer Pack is locked
+      - key: CHECKOUT_URL            # optional static checkout link; only shown once PAYMENT_PROVIDER is registered
+        sync: false
+      - key: FEEDBACK_URL            # optional https link shown after an Offer Pack download ("off" hides it)
         sync: false
       - key: WEB_RATE_LIMIT_PER_MIN  # per-IP limit for /web/* endpoints
         value: "20"

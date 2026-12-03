@@ -27,6 +27,18 @@ def test_app_route_offers_free_beta_offer_pack(client):
     # retired: white-label field, one-page free PDF, blurred paywall rows
     assert "in-agency" not in r.text and "/web/report.pdf" not in r.text and "blurred" not in r.text
     assert "valuation report" not in r.text.lower()
+    assert "{{" not in r.text and "Contains National Statistics data" in r.text
+    assert "Waking up server" in r.text and 'const CHECKOUT_URL = "";' in r.text
+    assert 'const FEEDBACK_URL = "https://github.com/' in r.text
+
+
+def test_feedback_url_can_be_overridden_or_hidden(client, monkeypatch):
+    monkeypatch.setenv("FEEDBACK_URL", "https://forms.example.com/offer-pack")
+    assert 'const FEEDBACK_URL = "https://forms.example.com/offer-pack";' in client.get("/app").text
+    monkeypatch.setenv("FEEDBACK_URL", "javascript:alert(1)")  # non-https falls back to the default
+    assert "javascript:" not in client.get("/app").text
+    monkeypatch.setenv("FEEDBACK_URL", "off")
+    assert 'const FEEDBACK_URL = "";' in client.get("/app").text
 
 
 def test_lookup_is_area_level_only(client):

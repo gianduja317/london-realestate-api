@@ -57,7 +57,7 @@
           <span id="offer-badge" class="rounded-full px-2.5 py-0.5 text-xs font-semibold"></span>
         </div>
         <p class="mt-2 text-sm text-slate-600 max-w-3xl">Looking at a specific home here? A 3-page PDF with the typical price range for
-          its size from nearby sales of the same type, where the asking price sits and how confident the range is, the
+          its size from nearby sales of the same type, where the asking price sits and how strong the sales evidence is, the
           yearly price trend for flats and houses, cheaper areas with similar transport and crime, and tailored questions
           to ask the estate agent, including the planned 2030 EPC C standard for rented homes.</p>
         <p id="offer-outward-note" class="hidden mt-3 text-sm font-medium text-amber-700">Enter a full postcode (for example E15 1AZ) above to get an Offer Pack.</p>
@@ -156,6 +156,7 @@
     Contains HM Land Registry data © Crown copyright and database right 2026. Contains public sector information licensed under the
     <a class="underline" href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" rel="noopener">Open Government Licence v3.0</a>.
     Contains OS data © Crown copyright and database right 2026. Contains Royal Mail data © Royal Mail copyright and database right 2026.
+    Contains National Statistics data © Crown copyright and database right 2026.
     · <a class="underline" href="/docs">API docs</a> · <a class="underline" href="/health">Data build</a>
   </div>
 </footer>
@@ -165,6 +166,7 @@
   const PAYWALL = {{PAYWALL_ENABLED}};
   const PAYMENTS_AVAILABLE = {{PAYMENTS_AVAILABLE}};
   const CHECKOUT_URL = "{{CHECKOUT_URL}}";
+  const FEEDBACK_URL = "{{FEEDBACK_URL}}";
   const PRICE_LABEL = "{{PRICE_LABEL}}";
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -277,7 +279,8 @@
       const r = await api("/web/checkout", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ product: "offer_pack" }) });
       const j = await r.json(); if (j.checkout_url) { window.location.href = j.checkout_url; return; }
     }
-    if (CHECKOUT_URL) window.open(CHECKOUT_URL, "_blank", "noopener");
+    // a pay link is only offered when a real provider can verify the purchase
+    if (PAYMENTS_AVAILABLE && CHECKOUT_URL) window.open(CHECKOUT_URL, "_blank", "noopener");
     else $("offer-status").textContent = "Paid Offer Packs are coming soon.";
   }
 
@@ -288,14 +291,21 @@
     $("btn-offer").disabled = true;
     $("offer-status").textContent = "Preparing your Offer Pack…";
     try {
-      const r = await api("/web/offer-pack.pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const r = await api("/web/offer-pack.pdf", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        onSlow: () => { $("offer-status").textContent = "Waking up server (may take ~30s)…"; } });
       const blob = await r.blob();
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = "london_offer_pack_" + last.postcode.replace(/\s+/g, "") + ".pdf";
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-      $("offer-status").textContent = "Downloaded.";
+      const st = $("offer-status");
+      st.textContent = "Downloaded. ";
+      if (FEEDBACK_URL) {
+        const fb = el("a", "underline text-slate-600", "Tell us what was useful or missing");
+        fb.href = FEEDBACK_URL; fb.target = "_blank"; fb.rel = "noopener";
+        st.append(fb);
+      }
     } catch (e) {
       if (e.status === 402) { $("offer-status").textContent = ""; await startCheckout().catch((x) => { $("offer-status").textContent = x.message; }); }
       else $("offer-status").textContent = e.message;

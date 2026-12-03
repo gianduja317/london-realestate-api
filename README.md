@@ -49,10 +49,12 @@ the same app, while API clients (no `text/html` in `Accept`) still get the JSON 
   (composite score, PTAL, EPC efficiency, annual crime, IoD2025 decile).
 - **London Offer Pack (£7.99; free while in beta):** a 3-page PDF for one home, from the postcode,
   flat/house, floor area and asking price (EPC rating, tenure and live/let are optional).
-  1. *Offer range:* the typical price range for the home (nearby P25-P75 £/m² × floor area), where the
-     asking price sits, a High/Medium/Low confidence label with its reason, and a £/m² table.
+  1. *Offer range:* the typical range for similar homes sold nearby (nearby P25-P75 £/m² × floor area),
+     where the asking price sits, an evidence label (strong / moderate / limited) with its reason, a
+     warning when an F or G home is to be let, and a £/m² table.
   2. *Market context:* yearly £/m² for flats and houses in the outward code vs London, London percentiles
-     for the location, and up to five cheaper outward codes with similar PTAL, crime and EPC.
+     for the location, and up to five cheaper outward codes within 10 km with similar PTAL, crime and EPC
+     (savings compare outward-code medians).
   3. *Questions for the estate agent:* 6-10 questions chosen by rules (price position, floor area, lease,
      EPC, new-build share, market trend, evidence, crime), the planned minimum EPC C for rented homes from
      1 October 2030 (£10,000 cost cap, subject to Parliament), method and limits.
@@ -71,8 +73,9 @@ The app uses free endpoints that are separate from the paid API: `GET /web/looku
 the Offer Pack is generated for everyone. With `PAYWALL_ENABLED=true` it needs a payment provider:
 implement the `PaymentProvider` protocol (`create_checkout`, `verify`) for Stripe, Lemon Squeezy or
 another provider, register it with `register_provider`, and set `PAYMENT_PROVIDER`. No provider ships in
-this repository, so with the paywall on and none configured the PDF returns HTTP 402 (with `CHECKOUT_URL`
-as an optional call-to-action link) and `POST /web/checkout` returns 503. Offer Packs are for information
+this repository, so with the paywall on and none configured the PDF returns HTTP 402 with no pay link
+(`CHECKOUT_URL` is only exposed once a provider is registered) and `POST /web/checkout` returns 503.
+After a download the web app shows a feedback link (`FEEDBACK_URL`, default: a GitHub issue; `off` hides it). Offer Packs are for information
 only and are not a formal RICS valuation or financial advice. PDFs use the bundled DejaVu Sans font
 (`static/fonts/`, DejaVu font licence).
 
@@ -230,9 +233,9 @@ postcode x property-type median floor area. Match rates are recorded in `build_i
 For the Offer Pack the build also writes, for flats (F) and houses (D/S/T):
 P25/P50/P75 £/m² over 2024-2026 per postcode and outward code (only from 3 or more sales); a
 distance-weighted nearby benchmark per postcode, pooling up to 20 postcodes within 1.5 km that each
-have at least 3 recent sales of the type, with weights 1 / (1 + (d / 250 m)²); and a confidence label
-(High: at least 30 sales within 800 m and (P75-P25)/P50 of 25% or less; Medium: at least 15 sales within
-1.5 km; Low otherwise). With fewer than 5 pooled sales the benchmark falls back to outward-code quartiles.
+have at least 3 recent sales of the type, with weights 1 / (1 + (d / 250 m)²); and an evidence label
+(strong: at least 30 sales within 800 m and (P75-P25)/P50 of 25% or less; moderate: at least 15 sales within
+1.5 km; limited otherwise). With fewer than 5 pooled sales the benchmark falls back to outward-code quartiles.
 `data/london_trend.parquet` holds the median £/m² per outward code (and London) x year x type.
 
 ```powershell

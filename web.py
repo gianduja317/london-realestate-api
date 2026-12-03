@@ -224,6 +224,18 @@ def filter_rows(rows: List[dict], max_price, min_ptal, min_epc, max_crime, min_c
 web_router = APIRouter(tags=["Web app"])
 
 
+DEFAULT_FEEDBACK_URL = ("https://github.com/gianduja317/london-realestate-api/issues/new"
+                        "?title=Offer%20Pack%20feedback")
+
+
+def feedback_url() -> str:
+    """Where the 'tell us what was useful' link after a download goes; FEEDBACK_URL=off hides it."""
+    url = os.getenv("FEEDBACK_URL", DEFAULT_FEEDBACK_URL).strip()
+    if url.lower() in ("", "off", "none", "false"):
+        return ""
+    return url if url.startswith("https://") else DEFAULT_FEEDBACK_URL
+
+
 def render_app_html() -> str:
     info = (deps.store.build_info if deps.store else None) or {}
     through = info.get("transactions_through")
@@ -237,6 +249,7 @@ def render_app_html() -> str:
         "{{PAYWALL_ENABLED}}": "true" if cfg["paywall"] else "false",
         "{{PAYMENTS_AVAILABLE}}": "true" if cfg["payments_available"] else "false",
         "{{CHECKOUT_URL}}": (cfg["checkout_url"] or "").replace('"', "%22"),
+        "{{FEEDBACK_URL}}": feedback_url().replace('"', "%22"),
         "{{PRODUCT_NAME}}": str(cfg["product"]),
         "{{PRICE_LABEL}}": str(cfg["price_label"]),
         "{{DISCLAIMER}}": WEB_DISCLAIMER,
