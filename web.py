@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 import offer_pack
@@ -258,6 +258,16 @@ def render_app_html() -> str:
     for k, v in subs.items():
         html = html.replace(k, v)
     return html
+
+
+HERO_IMAGE = STATIC_DIR / "hero-london.jpg"
+
+
+@web_router.get("/static/hero-london.jpg", include_in_schema=False)
+def hero_image() -> FileResponse:
+    # only this asset is public: /static is not mounted, so the app.html template itself is never served raw
+    return FileResponse(HERO_IMAGE, media_type="image/jpeg",
+                        headers={"Cache-Control": "public, max-age=604800"})
 
 
 @web_router.get("/app", response_class=HTMLResponse, summary="London Property & ESG Risk Checker web app")

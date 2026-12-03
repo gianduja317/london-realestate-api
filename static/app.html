@@ -41,6 +41,13 @@
     .tab { @apply -mb-px border-b-2 border-transparent pb-3 text-[15px] font-medium text-slate-500 transition hover:text-navy; }
     .tab-active { @apply border-navy text-navy; }
   }
+  .hero {
+    background-color: #0F172A;
+    background-image: linear-gradient(180deg, rgba(15, 23, 42, 0.72) 0%, rgba(15, 23, 42, 0.88) 100%),
+                      url("/static/hero-london.jpg");
+    background-size: cover;
+    background-position: center 60%;
+  }
   th[data-sort] { cursor: pointer; white-space: nowrap; }
   th[data-sort]:hover { color: #0F172A; }
 </style>
@@ -48,15 +55,14 @@
 <body class="bg-paper font-sans text-slate-700 antialiased">
 
 <!-- ============================== HERO ============================== -->
-<header class="bg-paper">
-  <div class="mx-auto max-w-6xl px-5 pt-10 pb-10 sm:pt-14 sm:pb-12">
+<header class="hero">
+  <div class="mx-auto max-w-6xl px-5 pt-16 pb-20 sm:pt-24 sm:pb-28">
     <div class="flex flex-wrap items-center gap-2">
-      <span class="pill bg-navy text-white">Official data</span>
-      <span class="pill bg-teal-100 text-teal-800">Free beta</span>
+      <span class="pill bg-white text-navy shadow-sm">Official data</span>
+      <span class="pill bg-teal-400/15 text-teal-200 ring-1 ring-inset ring-teal-300/40">Free beta</span>
     </div>
-    <h1 class="mt-5 max-w-3xl font-serif text-[2.1rem] font-semibold leading-[1.1] tracking-tight text-navy sm:text-5xl">{{APP_TITLE}}</h1>
-    <p class="mt-4 max-w-2xl text-[17px] leading-relaxed text-slate-600">Check any London postcode against official UK government data, then get an evidence-based
-      Offer Pack for the specific home you are looking at.</p>
+    <h1 class="mt-6 font-serif text-[2.4rem] font-semibold leading-[1.08] tracking-tight text-white drop-shadow-sm sm:text-5xl md:whitespace-nowrap lg:text-6xl">London Property Intelligence</h1>
+    <p class="mt-5 max-w-3xl text-[17px] leading-relaxed text-slate-200 sm:text-lg">Sold prices, transport, crime, EPC &amp; tailored Offer Packs — all in one place from official UK government data.</p>
   </div>
 </header>
 

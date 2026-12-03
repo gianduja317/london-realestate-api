@@ -30,6 +30,7 @@ def test_app_route_offers_free_beta_offer_pack(client):
     assert "in-agency" not in r.text and "/web/report.pdf" not in r.text and "blurred" not in r.text
     assert "valuation report" not in r.text.lower()
     assert "{{" not in r.text and "Contains National Statistics data" in r.text
+    assert ">London Property Intelligence</h1>" in r.text and "/static/hero-london.jpg" in r.text
     assert "Waking up server" in r.text and 'const CHECKOUT_URL = "";' in r.text
     assert 'const FEEDBACK_URL = "https://github.com/' in r.text
 
@@ -108,3 +109,11 @@ def test_paid_routes_still_protected(client):
                       headers={"Accept": "application/json"}).status_code == 402
     assert client.post("/api/v1/london/batch", json={"postcodes": ["E15 1AZ"]},
                        headers={"Accept": "application/json"}).status_code == 402
+
+
+def test_hero_image_served_but_template_is_not(client):
+    r = client.get("/static/hero-london.jpg")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert r.content[:2] == bytes([0xFF, 0xD8]) and len(r.content) < 250_000
+    assert "max-age" in r.headers["cache-control"]
+    assert client.get("/static/app.html").status_code == 404
