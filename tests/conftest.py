@@ -24,7 +24,7 @@ os.environ.update({
     "PAYWALL_ENABLED": "false",
     "WEB_RATE_LIMIT_PER_MIN": "20",
 })
-for k in ("CDP_API_KEY_ID", "CDP_API_KEY_SECRET", "STRIPE_CHECKOUT_URL"):
+for k in ("CDP_API_KEY_ID", "CDP_API_KEY_SECRET", "STRIPE_CHECKOUT_URL", "CHECKOUT_URL", "PAYMENT_PROVIDER"):
     os.environ.pop(k, None)
 
 

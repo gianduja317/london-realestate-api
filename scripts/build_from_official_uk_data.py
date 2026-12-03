@@ -482,10 +482,149 @@ def epc_summary(epc: pd.DataFrame, key: str) -> pd.DataFrame:
     return pd.DataFrame({"epc_current_eff_mean": g["eff"].mean(), "epc_potential_ab_share": g["pot_ab"].mean()})
 
 
+# ---------------------------------------------------------------------------
+# 6. Offer Pack aggregates: property-type split, nearby-postcode benchmark, yearly trend.
+#    Everything here is aggregated (quartiles over >= NB_MIN_SALES_PER_PC sales per postcode);
+#    no address-level or sale-level record leaves the build.
+# ---------------------------------------------------------------------------
+TYPES = {"flat": ["F"], "house": ["D", "S", "T"]}
+TYPE_MIN_SALES = 3          # postcode/outward quartiles only from >= 3 recent priced sales
+NB_MAX_POSTCODES = 20       # nearest qualifying postcodes pooled per target
+NB_MIN_SALES_PER_PC = 3     # a postcode qualifies with >= 3 recent priced sales of the type
+NB_MAX_RADIUS_M = 1500.0
+NB_DECAY_M = 250.0          # weight w = 1 / (1 + (d / 250 m)^2)
+NB_MIN_POOLED_SALES = 5     # below this, fall back to outward x type quartiles
+NB_HIGH = {"min_sales": 30, "max_radius_m": 800.0, "max_dispersion": 0.25}
+NB_MEDIUM = {"min_sales": 15, "max_radius_m": 1500.0}
+
+
+def _tgroup(ptype: pd.Series) -> pd.Series:
+    out = pd.Series(pd.NA, index=ptype.index, dtype="object")
+    for t, codes in TYPES.items():
+        out[ptype.isin(codes)] = t
+    return out
+
+
+def type_summary(recent: pd.DataFrame, alltx: pd.DataFrame, key: str) -> pd.DataFrame:
+    frames = []
+    for t in TYPES:
+        r = recent[recent["tgroup"] == t]
+        g = r.groupby(key)["priceper"]
+        n = g.count()
+        q = g.quantile([0.25, 0.5, 0.75]).unstack()
+        q = q.where(n.reindex(q.index) >= TYPE_MIN_SALES)
+        fa = alltx[alltx["tgroup"] == t].groupby(key)["tfarea"].median()
+        frames.append(pd.DataFrame({
+            f"pp_p25_{t}": q.get(0.25), f"pp_p50_{t}": q.get(0.5), f"pp_p75_{t}": q.get(0.75),
+            f"n_tx_3y_{t}": n,
+        }).join(fa.rename(f"tfarea_median_{t}"), how="outer"))
+    out = pd.concat(frames, axis=1)
+    out["share_newbuild"] = recent.groupby(key)["is_newbuild"].mean()
+    return out
+
+
+def nearby_benchmark(recent: pd.DataFrame, targets: pd.DataFrame, outward_q: pd.DataFrame, t: str) -> pd.DataFrame:
+    """Distance-weighted £/m² quartiles pooled from the nearest qualifying postcodes.
+
+    targets: index = postcode, columns east, north, outward.  outward_q: outward x {p25,p50,p75} for type t.
+    Vectorised: (target, neighbour, distance) pairs are expanded to (target, sale) rows, sorted by
+    (target, £/m²), and weighted quantiles are read off the per-target cumulative weight.
+    """
+    s = recent[(recent["tgroup"] == t) & recent["priceper"].notna() & recent["east"].notna()]
+    cnt = s.groupby("postcode").size()
+    qual = cnt[cnt >= NB_MIN_SALES_PER_PC].index
+    s = s[s["postcode"].isin(qual)].sort_values("postcode")
+    qpc = s.groupby("postcode", sort=True).agg(east=("east", "first"), north=("north", "first"), n=("priceper", "size"))
+    q_start = np.concatenate([[0], np.cumsum(qpc["n"].to_numpy())[:-1]])
+    q_cnt = qpc["n"].to_numpy()
+    vals = s["priceper"].to_numpy(float)
+
+    txy = targets[["east", "north"]].to_numpy(float)
+    ok_t = np.isfinite(txy).all(axis=1)
+    tree = cKDTree(qpc[["east", "north"]].to_numpy(float))
+    d, j = tree.query(np.where(ok_t[:, None], txy, 0.0), k=NB_MAX_POSTCODES, distance_upper_bound=NB_MAX_RADIUS_M)
+    d[~ok_t] = np.inf
+    fin = np.isfinite(d)
+    ti = np.broadcast_to(np.arange(len(targets))[:, None], d.shape)[fin]
+    qi, dd = j[fin], d[fin]
+
+    rep = q_cnt[qi]
+    T = np.repeat(ti, rep)
+    D = np.repeat(dd, rep)
+    within = np.arange(rep.sum()) - np.repeat(np.cumsum(rep) - rep, rep)
+    V = vals[np.repeat(q_start[qi], rep) + within]
+    W = 1.0 / (1.0 + (D / NB_DECAY_M) ** 2)
+    o = np.lexsort((V, T))
+    T, V, W = T[o], V[o], W[o]
+
+    nT = len(targets)
+    n_sales = np.bincount(T, minlength=nT)
+    wsum = np.bincount(T, weights=W, minlength=nT)
+    cw = np.cumsum(W)
+    gstart = np.concatenate([[0], np.cumsum(n_sales)[:-1]])
+    cw_before = np.where(n_sales > 0, cw[np.minimum(gstart, len(cw) - 1)] - W[np.minimum(gstart, len(W) - 1)], 0.0)
+    norm = (cw - np.repeat(cw_before, n_sales) - 0.5 * W) / np.repeat(np.where(wsum > 0, wsum, 1), n_sales)
+    key = T + np.clip(norm, 0, 0.999999)
+    res = {}
+    for name, qv in (("p25", 0.25), ("p50", 0.5), ("p75", 0.75)):
+        idx = np.searchsorted(key, np.arange(nT) + qv)
+        idx = np.clip(idx, 0, len(V) - 1)
+        # clamp into the target's own group (the last value when q falls beyond the last midpoint)
+        idx = np.minimum(idx, gstart + np.maximum(n_sales, 1) - 1)
+        res[name] = np.where(n_sales > 0, V[idx], np.nan)
+
+    n_pc = np.bincount(ti, minlength=nT)
+    radius = np.zeros(nT)
+    np.maximum.at(radius, ti, dd)
+    disp = (res["p75"] - res["p25"]) / res["p50"]
+    conf = np.where((n_sales >= NB_HIGH["min_sales"]) & (radius <= NB_HIGH["max_radius_m"])
+                    & (disp <= NB_HIGH["max_dispersion"]), 2,
+                    np.where(n_sales >= NB_MEDIUM["min_sales"], 1, 0))
+    out = pd.DataFrame({
+        f"nb_p25_{t}": res["p25"], f"nb_p50_{t}": res["p50"], f"nb_p75_{t}": res["p75"],
+        f"nb_n_sales_{t}": n_sales.astype(float), f"nb_n_postcodes_{t}": n_pc.astype(float),
+        f"nb_radius_m_{t}": np.where(n_sales > 0, radius, np.nan), f"nb_confidence_{t}": conf.astype(float),
+        f"nb_is_fallback_{t}": 0.0,
+    }, index=targets.index)
+
+    fb = n_sales < NB_MIN_POOLED_SALES
+    oq = outward_q.reindex(targets["outward"])
+    for name in ("p25", "p50", "p75"):
+        out.loc[fb, f"nb_{name}_{t}"] = oq[name].to_numpy()[fb]
+    out.loc[fb, f"nb_confidence_{t}"] = 0.0
+    out.loc[fb, f"nb_is_fallback_{t}"] = 1.0
+    no_data = out[f"nb_p50_{t}"].isna()
+    out.loc[no_data, [f"nb_confidence_{t}", f"nb_is_fallback_{t}"]] = np.nan
+    return out
+
+
+def yearly_trend(tx: pd.DataFrame) -> pd.DataFrame:
+    """Median £/m² and sale count per outward code (and London) x year x type (all / flat / house)."""
+    s = tx[tx["priceper"].notna()]
+    parts = []
+    for t in ("all", *TYPES):
+        st = s if t == "all" else s[s["tgroup"] == t]
+        for level, key in (("outward", st["outward"]), ("london", pd.Series("LONDON", index=st.index))):
+            g = st.groupby([key.rename("key"), st["year"]])["priceper"]
+            df = pd.DataFrame({"median_priceper": g.median(), "n": g.count()}).reset_index()
+            df["level"], df["ptype"] = level, t
+            parts.append(df)
+    out = pd.concat(parts, ignore_index=True)
+    return out[["level", "key", "ptype", "year", "median_priceper", "n"]].sort_values(
+        ["level", "key", "ptype", "year"]).reset_index(drop=True)
+
+
 COLUMNS = ["level", "key", "outward", "n_tx_total", "n_tx_3y", "priceper_mean_3y", "priceper_median_3y",
            "price_iqr_ratio_3y", "tfarea_median", "epc_current_eff_mean", "epc_potential_ab_share",
            "pm25_mean", "crime_total_mean", "burglary_mean", "ptal_mean", "imd", "share_freehold",
-           "share_flat", "lat", "long", "cagr_5y_pct"]
+           "share_flat", "lat", "long", "cagr_5y_pct", "share_newbuild"]
+for _t in TYPES:
+    COLUMNS += [f"pp_p25_{_t}", f"pp_p50_{_t}", f"pp_p75_{_t}", f"n_tx_3y_{_t}", f"tfarea_median_{_t}",
+                f"nb_p25_{_t}", f"nb_p50_{_t}", f"nb_p75_{_t}", f"nb_n_sales_{_t}", f"nb_n_postcodes_{_t}",
+                f"nb_radius_m_{_t}", f"nb_confidence_{_t}", f"nb_is_fallback_{_t}"]
+INT_COLUMNS = {"n_tx_total", "n_tx_3y", *(f"n_tx_3y_{t}" for t in TYPES)}
+OUT_TREND = ROOT / "data" / "london_trend.parquet"
+CACHE = RAW / "_build_cache"
 
 
 def build(args) -> None:
@@ -493,14 +632,34 @@ def build(args) -> None:
         download_all(args.refresh)
 
     onspd = load_onspd()
-    lr = load_land_registry()
-    epc = load_epc(set(onspd.index) | set(lr["postcode"].unique()))
-    if epc.empty and not args.allow_missing_epc:
-        sys.exit("No EPC certificates found under data/raw_official/epc/. Download the domestic EPC bulk "
-                 "CSV from https://get-energy-performance-data.communities.gov.uk (GOV.UK One Login) and "
-                 "place it there, or pass --allow-missing-epc to build without floor area / EPC metrics.")
+    if args.from_cache:
+        log(f"reading linked transactions and EPC summaries from {CACHE}")
+        lr = pd.read_parquet(CACHE / "lr_linked.parquet")
+        epc_pc = pd.read_parquet(CACHE / "epc_postcode.parquet")
+        epc_ow = pd.read_parquet(CACHE / "epc_outward.parquet")
+        n_epc = int(json.loads((CACHE / "meta.json").read_text())["n_epc_certificates"])
+    else:
+        lr = load_land_registry()
+        epc = load_epc(set(onspd.index) | set(lr["postcode"].unique()))
+        if epc.empty and not args.allow_missing_epc:
+            sys.exit("No EPC certificates found under data/raw_official/epc/. Download the domestic EPC bulk "
+                     "CSV from https://get-energy-performance-data.communities.gov.uk (GOV.UK One Login) and "
+                     "place it there, or pass --allow-missing-epc to build without floor area / EPC metrics.")
+        lr = link_floor_area(lr, epc)
+        epc_pc = epc_summary(epc, "postcode")
+        if not epc.empty:
+            epc = epc.assign(outward=epc["postcode"].str[:-3])
+        epc_ow = epc_summary(epc, "outward")
+        n_epc = int(len(epc))
+        del epc
+        # cache (git-ignored, under raw_official) so the Offer Pack aggregates can be re-run quickly
+        CACHE.mkdir(parents=True, exist_ok=True)
+        keep = ["postcode", "ptype", "duration", "old_new", "price", "date", "year", "tfarea", "fa_method"]
+        lr[keep].to_parquet(CACHE / "lr_linked.parquet", index=False)
+        epc_pc.to_parquet(CACHE / "epc_postcode.parquet")
+        epc_ow.to_parquet(CACHE / "epc_outward.parquet")
+        (CACHE / "meta.json").write_text(json.dumps({"n_epc_certificates": n_epc}))
 
-    lr = link_floor_area(lr, epc)
     lr["priceper"] = np.where(lr["tfarea"] > 0, lr["price"] / lr["tfarea"], np.nan)
     pp = lr["priceper"]
     if pp.notna().any():
@@ -517,16 +676,40 @@ def build(args) -> None:
     Y = int(lr["year"].max())
     log(f"Reference year Y={Y}: recent window {Y-2}-{Y}, CAGR {Y-6}-{Y-5} -> {Y-1}-{Y}")
 
-    pc = summarise(lr, "postcode", Y)
-    pc = pc.join(epc_summary(epc, "postcode")).join(attrs[["lat", "long"]])
-    pc["level"], pc["outward"] = "postcode", pc.index.str[:-3]
+    lr["tgroup"] = _tgroup(lr["ptype"])
+    lr["is_newbuild"] = (lr["old_new"] == "Y").astype(float)
+    lr = lr.join(attrs[["east", "north"]], on="postcode")
+    recent = lr[lr["year"] >= Y - 2]
 
-    if not epc.empty:
-        epc = epc.assign(outward=epc["postcode"].str[:-3])
-    ow = summarise(lr, "outward", Y).join(epc_summary(epc, "outward"))
+    pc = summarise(lr, "postcode", Y)
+    pc = pc.join(epc_pc).join(attrs[["lat", "long"]])
+    pc["level"], pc["outward"] = "postcode", pc.index.str[:-3]
+    pc = pc.join(type_summary(recent, lr, "postcode"))
+
+    ow = summarise(lr, "outward", Y).join(epc_ow)
     ll = pc.groupby("outward")[["lat", "long"]].mean()
     ow = ow.join(ll)
     ow["level"], ow["outward"] = "outward", ow.index
+    ow = ow.join(type_summary(recent, lr, "outward"))
+
+    targets = attrs.reindex(pc.index)[["east", "north"]].assign(outward=pc["outward"])
+    nb_stats = {}
+    for t in TYPES:
+        oq = ow[[f"pp_p25_{t}", f"pp_p50_{t}", f"pp_p75_{t}"]].set_axis(["p25", "p50", "p75"], axis=1)
+        nb = nearby_benchmark(recent, targets, oq, t)
+        pc = pc.join(nb)
+        conf = nb[f"nb_confidence_{t}"].value_counts().to_dict()
+        nb_stats[t] = {"high": int(conf.get(2.0, 0)), "medium": int(conf.get(1.0, 0)),
+                       "low_or_fallback": int(conf.get(0.0, 0)),
+                       "fallback": int((nb[f"nb_is_fallback_{t}"] == 1).sum()),
+                       "no_data": int(nb[f"nb_p50_{t}"].isna().sum())}
+        log(f"nearby benchmark [{t}]: {nb_stats[t]}")
+
+    trend = yearly_trend(lr)
+    trend_tbl = pa.Table.from_pandas(trend.astype({"year": "int16", "n": "int32", "median_priceper": "float32"}),
+                                     preserve_index=False)
+    pq.write_table(trend_tbl, OUT_TREND, compression="zstd", compression_level=9)
+    log(f"wrote {OUT_TREND} ({OUT_TREND.stat().st_size / 1024**2:.2f} MB, {len(trend):,} rows)")
 
     tbl = pd.concat([pc, ow]).rename_axis("key").reset_index()
     for c in COLUMNS:
@@ -538,7 +721,8 @@ def build(args) -> None:
     for c in COLUMNS:
         if c in ("level", "key", "outward"):
             fields.append(pa.field(c, pa.string()))
-        elif c in ("n_tx_total", "n_tx_3y"):
+        elif c in INT_COLUMNS:
+            tbl[c] = tbl[c].fillna(0)
             fields.append(pa.field(c, pa.int32()))
         else:
             fields.append(pa.field(c, pa.float32()))
@@ -561,7 +745,20 @@ def build(args) -> None:
             "postcode_type_median": int(fa_counts.get("postcode_type_median", 0)),
             "unmatched": int(fa_counts.get("none", 0)),
         },
-        "n_epc_certificates": int(len(epc)),
+        "n_epc_certificates": n_epc,
+        "offer_pack": {
+            "property_types": TYPES,
+            "type_quartiles_min_sales": TYPE_MIN_SALES,
+            "nearby_benchmark": {
+                "max_postcodes": NB_MAX_POSTCODES, "min_sales_per_postcode": NB_MIN_SALES_PER_PC,
+                "max_radius_m": NB_MAX_RADIUS_M, "weight": f"1 / (1 + (d / {NB_DECAY_M:.0f} m)^2)",
+                "min_pooled_sales": NB_MIN_POOLED_SALES, "fallback": "outward code x type quartiles",
+                "confidence": {"high": NB_HIGH, "medium": NB_MEDIUM, "low": "otherwise or fallback"},
+                "counts": nb_stats,
+            },
+            "trend_file": OUT_TREND.name,
+            "trend_last_year_partial_through": f"{lr['date'].max():%Y-%m-%d}",
+        },
         "crime_months": [months[0], months[-1]] if months else None,
         "sources": [
             {"publisher": "HM Land Registry", "dataset": f"Price Paid Data {FIRST_YEAR}-{LAST_YEAR} "
@@ -620,4 +817,6 @@ if __name__ == "__main__":
     ap.add_argument("--refresh", action="store_true", help="re-download every source file")
     ap.add_argument("--allow-missing-epc", action="store_true",
                     help="build even if no EPC files are present (priceper and EPC metrics will be null)")
+    ap.add_argument("--from-cache", action="store_true",
+                    help="reuse the linked transactions cached by the last full build (skips LR + EPC parsing)")
     build(ap.parse_args())

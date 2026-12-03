@@ -34,9 +34,11 @@ services:
       - key: RAPIDAPI_PROXY_SECRET
         sync: false
       # --- web app (/app) ---
-      - key: PAYWALL_ENABLED         # true = top 5 explorer rows only, CSV/PDF blocked (no payment verification yet)
+      - key: PAYWALL_ENABLED         # false = Offer Pack free (beta); true = needs PAYMENT_PROVIDER, else 402
         value: "false"
-      - key: STRIPE_CHECKOUT_URL     # placeholder call-to-action link shown when the paywall is on
+      - key: PAYMENT_PROVIDER        # name of a provider registered in payments.py (none ships yet)
+        sync: false
+      - key: CHECKOUT_URL            # optional static checkout link shown while the Offer Pack is locked
         sync: false
       - key: WEB_RATE_LIMIT_PER_MIN  # per-IP limit for /web/* endpoints
         value: "20"

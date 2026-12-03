@@ -15,7 +15,9 @@ london-realestate-api/
 │   ├── build_from_official_uk_data.py  # downloads official open data -> data/london_summary.parquet
 │   └── generate_rankings.py            # regenerates LONDON_BOROUGH_RANKINGS.md
 ├── main.py               # FastAPI app: free/paid routers, x402 middleware, agent discovery
-├── web.py                # web app routes (/app, /web/*), rate limit, server-side paywall, PDF
+├── web.py                # web app routes (/app, /web/*), rate limit, free/paid boundary
+├── offer_pack.py         # London Offer Pack engine + 3-page PDF (fpdf2)
+├── payments.py           # provider-neutral paywall / checkout / verification layer
 ├── static/               # app.html + DejaVu Sans fonts for the PDF
 ├── scoring.py            # deterministic scoring engine (0-100, London-wide percentile)
 ├── LONDON_BOROUGH_RANKINGS.md # outward-code market, growth and ESG score tables
@@ -24,7 +26,8 @@ london-realestate-api/
 ├── render.yaml           # Render.com Blueprint (free tier)
 ├── README.md
 └── data/
-    ├── london_summary.parquet # build_info provenance embedded in the Parquet metadata
+    ├── london_summary.parquet # postcode + outward aggregates; build_info embedded in the Parquet metadata
+    ├── london_trend.parquet   # median £/m² by outward code x year x type (Offer Pack trend chart)
     └── raw_official/          # downloaded source files (git-ignored)
 ```
 
@@ -41,21 +44,37 @@ curl https://london-realestate-api.onrender.com/api/v1/london/sample
 Open [`/app`](https://london-realestate-api.onrender.com/app) in a browser. Browsers that open `/` get
 the same app, while API clients (no `text/html` in `Accept`) still get the JSON index.
 
-- **Postcode Check:** median £/m² (2024-2026), asking price vs. area median (when asking price and floor
-  area are both given), 5-year CAGR, composite score, PTAL, EPC efficiency, annual crime and IoD2025 decile.
-  **Download Full PDF Report** creates a one-page "London Market & ESG Risk Snapshot" with an optional
-  agency name in the header.
-- **Area Explorer:** the 249 outward codes with at least 20 recent priced sales. You can filter by max £/m²,
-  min PTAL, min EPC, max crime and min CAGR, sort any column, and download the result as CSV.
+- **Postcode Check (free):** area-level figures only. Market cards use the outward code across all
+  property types (median £/m² 2024-2026, priced sales, 5-year CAGR); location cards use the unit postcode
+  (composite score, PTAL, EPC efficiency, annual crime, IoD2025 decile).
+- **London Offer Pack (£7.99; free while in beta):** a 3-page PDF for one home, from the postcode,
+  flat/house, floor area and asking price (EPC rating, tenure and live/let are optional).
+  1. *Offer range:* the typical price range for the home (nearby P25-P75 £/m² × floor area), where the
+     asking price sits, a High/Medium/Low confidence label with its reason, and a £/m² table.
+  2. *Market context:* yearly £/m² for flats and houses in the outward code vs London, London percentiles
+     for the location, and up to five cheaper outward codes with similar PTAL, crime and EPC.
+  3. *Questions for the estate agent:* 6-10 questions chosen by rules (price position, floor area, lease,
+     EPC, new-build share, market trend, evidence, crime), the planned minimum EPC C for rented homes from
+     1 October 2030 (£10,000 cost cap, subject to Parliament), method and limits.
+- **Area Explorer (free):** the 249 outward codes with at least 20 recent priced sales. You can filter by max
+  £/m², min PTAL, min EPC, max crime and min CAGR, sort any column, and download the result as CSV.
 
-The app uses free endpoints that are separate from the paid API: `GET /web/lookup` (summary fields
-only), `GET /web/explore`, `GET /web/explore.csv` and `POST /web/report.pdf`. They are rate-limited per
-client IP to `WEB_RATE_LIMIT_PER_MIN` requests per minute (default 20). `PAYWALL_ENABLED=true` (default
-`false`) is enforced on the server: the explorer returns only the top 5 matching rows, and CSV/PDF
-requests get HTTP 402 with `STRIPE_CHECKOUT_URL` as the call to action. No payment verification exists
-yet, so nothing unlocks while the paywall is on. Snapshots are for information only and are not a formal
-RICS valuation or financial advice. PDFs use the bundled DejaVu Sans font (`static/fonts/`, DejaVu font
-licence).
+The paid figures (property-type quartiles, nearby benchmark, asking-price position, trend, alternatives and
+questions) are computed only when the PDF is generated. They are never sent to the page, hidden or blurred.
+Every figure is an aggregate: no address, individual sale or listing appears in the app or the PDF.
+
+The app uses free endpoints that are separate from the paid API: `GET /web/lookup`, `GET /web/explore`,
+`GET /web/explore.csv` and `POST /web/offer-pack.pdf`. They are rate-limited per client IP to
+`WEB_RATE_LIMIT_PER_MIN` requests per minute (default 20).
+
+**Payments.** `payments.py` decides access in one place. With `PAYWALL_ENABLED=false` (default, Free Beta)
+the Offer Pack is generated for everyone. With `PAYWALL_ENABLED=true` it needs a payment provider:
+implement the `PaymentProvider` protocol (`create_checkout`, `verify`) for Stripe, Lemon Squeezy or
+another provider, register it with `register_provider`, and set `PAYMENT_PROVIDER`. No provider ships in
+this repository, so with the paywall on and none configured the PDF returns HTTP 402 (with `CHECKOUT_URL`
+as an optional call-to-action link) and `POST /web/checkout` returns 503. Offer Packs are for information
+only and are not a formal RICS valuation or financial advice. PDFs use the bundled DejaVu Sans font
+(`static/fonts/`, DejaVu font licence).
 
 ## Endpoints
 
@@ -63,7 +82,8 @@ licence).
 |---|---|---|---|
 | GET | `/app` (and `/` for browsers) | free | Web app |
 | GET | `/web/lookup`, `/web/explore`, `/web/explore.csv` | free, rate limited | Web app data |
-| POST | `/web/report.pdf` | free beta, rate limited | One-page Market & ESG Risk Snapshot PDF |
+| POST | `/web/offer-pack.pdf` | £7.99 (free beta), rate limited | 3-page London Offer Pack PDF |
+| POST | `/web/checkout` | when the paywall is on | Start a checkout with the configured payment provider |
 | GET | `/api/v1/london/sample` | free | Fixed sample for E20 1EJ |
 | GET | `/health` | free | Service and dataset status |
 | GET | `/.well-known/agent.json` | free | Agent card: capabilities, input/output, pricing, payment terms (alias: `/.well-known/agent-card.json`) |
@@ -207,6 +227,14 @@ Floor area is linked to each sale by matching the Land Registry SAON/PAON agains
 within the postcode (closest certificate lodged before the sale); unmatched sales fall back to the
 postcode x property-type median floor area. Match rates are recorded in `build_info`.
 
+For the Offer Pack the build also writes, for flats (F) and houses (D/S/T):
+P25/P50/P75 £/m² over 2024-2026 per postcode and outward code (only from 3 or more sales); a
+distance-weighted nearby benchmark per postcode, pooling up to 20 postcodes within 1.5 km that each
+have at least 3 recent sales of the type, with weights 1 / (1 + (d / 250 m)²); and a confidence label
+(High: at least 30 sales within 800 m and (P75-P25)/P50 of 25% or less; Medium: at least 15 sales within
+1.5 km; Low otherwise). With fewer than 5 pooled sales the benchmark falls back to outward-code quartiles.
+`data/london_trend.parquet` holds the median £/m² per outward code (and London) x year x type.
+
 ```powershell
 py -3.12 -m venv .venv-build
 .\.venv-build\Scripts\pip install -r requirements-build.txt
@@ -214,6 +242,8 @@ py -3.12 -m venv .venv-build
 # https://get-energy-performance-data.communities.gov.uk and put the zip/CSV files in data\raw_official\epc\
 .\.venv-build\Scripts\python scripts\build_from_official_uk_data.py
 .\.venv-build\Scripts\python scripts\generate_rankings.py
+# re-run only the aggregates from the linked transactions cached by the last full build:
+.\.venv-build\Scripts\python scripts\build_from_official_uk_data.py --no-download --from-cache
 ```
 
 Every other source is downloaded automatically into `data/raw_official/`; reruns reuse existing files
@@ -234,7 +264,8 @@ This API's data is derived exclusively from official UK government open data, us
 - Contains National Statistics data © Crown copyright and database right 2026.
 - PTAL data © Transport for London, licensed under the Open Government Licence v2.0.
 - EPC data: non-address fields are OGL v3.0; address fields carry Royal Mail / Ordnance Survey rights and
-  are used only for record linkage. The API publishes postcode-level aggregates only.
+  are used only for record linkage. The API, web app and Offer Pack publish postcode-level and wider
+  aggregates only.
 - Responses are statistical indicators, not investment advice.
 
 

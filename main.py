@@ -45,6 +45,8 @@ from fastapi import APIRouter, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
+import offer_pack
+import payments
 import web
 from scoring import SCORING_VERSION, SUBSCORE_LABELS, SUBSCORE_WEIGHTS, Scorer
 
@@ -53,6 +55,7 @@ from scoring import SCORING_VERSION, SUBSCORE_LABELS, SUBSCORE_WEIGHTS, Scorer
 # ---------------------------------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parent
 DATA_PATH = Path(os.getenv("DATA_PATH", BASE_DIR / "data" / "london_summary.parquet"))
+TREND_PATH = Path(os.getenv("TREND_PATH", BASE_DIR / "data" / "london_trend.parquet"))
 MIN_TX_FOR_POSTCODE = int(os.getenv("MIN_TX_FOR_POSTCODE", "3"))
 API_VERSION = "1.1.0"
 SERVICE_NAME = "London Real Estate & ESG Risk Scoring API"
@@ -275,6 +278,12 @@ def health():
             "n_outward_codes": len(store.index.get("outward", {})),
             "load_seconds": store.load_seconds,
             "build_info": store.build_info or None,
+        },
+        "offer_pack": {
+            "trend_loaded": offer_pack.trend.loaded,
+            "trend_error": offer_pack.trend.error,
+            "paywall_enabled": payments.paywall_enabled(),
+            "payment_provider": payments.provider_name(),
         },
     }
 
@@ -644,7 +653,7 @@ against all London postcodes.
 - [OpenAPI specification]({base}/openapi.json)
 - [Interactive documentation]({base}/docs)
 - [Health]({base}/health): service and dataset status
-- [Web app]({base}/app): London Property & ESG Risk Checker for people (postcode check, area explorer, PDF snapshot)
+- [Web app]({base}/app): London Property & ESG Risk Checker for people (free postcode check and area explorer; 3-page London Offer Pack PDF for a specific home)
 - [London outward-code rankings](https://github.com/gianduja317/london-realestate-api/blob/main/LONDON_BOROUGH_RANKINGS.md): data-backed market and ESG comparisons
 
 ## Portfolio batch endpoint
@@ -780,6 +789,7 @@ def install_x402(app: FastAPI) -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     store.load(DATA_PATH)
+    offer_pack.trend.load(TREND_PATH)
     yield
 
 
@@ -803,7 +813,7 @@ app = FastAPI(
 app.include_router(health_router)
 app.include_router(discovery_router)
 app.include_router(score_router)
-web.configure(store=store, score_fn=london_score, attribution=ATTRIBUTION)
+web.configure(store=store, score_fn=london_score, attribution=ATTRIBUTION, normalize=normalize_postcode)
 app.include_router(web.web_router)  # free web app; not in PAID_PATHS, so x402/RapidAPI are unaffected
 install_x402(app)  # applies only to PAID_PATHS (score_router)
 

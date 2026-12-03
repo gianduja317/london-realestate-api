@@ -1,7 +1,9 @@
-"""Web app tests: /, /app, /web/lookup, /web/explore(.csv), /web/report.pdf, rate limit and paywall."""
-import io
-
+"""Free web app tests: /, /app, /web/lookup, /web/explore(.csv), rate limit, free/paid boundary."""
 HTML = {"Accept": "text/html,application/xhtml+xml"}
+
+# Anything that belongs to the paid Offer Pack must never reach the free page or free JSON.
+PAID_MARKERS = ("pp_p25", "pp_p50", "pp_p75", "nb_p", "nb_confidence", "comparison", "range_gbp",
+                "questions", "alternatives", "trend", "asking_price_per_sqm")
 
 
 def test_root_serves_app_to_browsers_and_json_to_api_clients(client):
@@ -17,25 +19,32 @@ def test_root_serves_app_to_browsers_and_json_to_api_clients(client):
     assert client.get("/").json()["name"]  # default (curl-style */*) stays JSON
 
 
-def test_app_route(client):
+def test_app_route_offers_free_beta_offer_pack(client):
     r = client.get("/app")
     assert r.status_code == 200 and "Area Explorer" in r.text
+    assert "London Offer Pack" in r.text and "const PAYWALL = false;" in r.text and '"£7.99"' in r.text
+    assert "/web/offer-pack.pdf" in r.text
+    # retired: white-label field, one-page free PDF, blurred paywall rows
+    assert "in-agency" not in r.text and "/web/report.pdf" not in r.text and "blurred" not in r.text
     assert "valuation report" not in r.text.lower()
 
 
-def test_lookup_summary_only(client):
+def test_lookup_is_area_level_only(client):
     r = client.get("/web/lookup", params={"postcode": "e15 1az", "asking_price": 450000, "floor_area": 60})
     assert r.status_code == 200
     d = r.json()
-    assert d["outward_code"] == "E15"
-    for k in ("median_price_per_sqm_3y_gbp", "cagr_5y_pct", "composite_score", "ptal", "epc_efficiency",
-              "crime_per_year", "imd_rank", "imd_decile"):
+    assert d["outward_code"] == "E15" and d["market_level"] == "outward"
+    for k in ("median_price_per_sqm_3y_gbp", "transactions_3y", "cagr_5y_pct", "composite_score", "ptal",
+              "epc_efficiency", "crime_per_year", "imd_rank", "imd_decile"):
         assert k in d
     assert 1 <= d["imd_decile"] <= 10
-    c = d["comparison"]
-    assert c["asking_price_per_sqm_gbp"] == 7500
-    assert c["diff_pct"] is not None
-    # summary only: never the full paid payload
+    # market figures are the outward code's (all property types), identical for any postcode in E15
+    other = client.get("/web/lookup", params={"postcode": "E15"}).json()
+    assert other["median_price_per_sqm_3y_gbp"] == d["median_price_per_sqm_3y_gbp"]
+    # never the paid payload, never the Offer Pack figures, asking price is ignored
+    body = r.text
+    for marker in PAID_MARKERS:
+        assert marker not in body, marker
     assert "investment_score" not in d and "metadata" not in d and "sub_scores" not in d
 
 
@@ -44,15 +53,14 @@ def test_lookup_errors(client):
     assert client.get("/web/lookup", params={"postcode": "ZZ9 9ZZ"}).status_code == 404
 
 
-def test_explore_all_rows_when_free(client):
+def test_explore_all_rows_free(client):
     r = client.get("/web/explore")
     assert r.status_code == 200
     d = r.json()
-    assert d["paywall"] is False
     assert d["total_matching"] == len(d["rows"]) == 249
     assert all(row["transactions_3y"] >= 20 for row in d["rows"])
-    assert set(d["rows"][0]) >= {"outward_code", "median_price_per_sqm", "ptal", "cagr_5y_pct",
-                                 "epc_efficiency", "crime_per_year", "composite_score"}
+    assert set(d["rows"][0]) == {"outward_code", "median_price_per_sqm", "ptal", "cagr_5y_pct",
+                                 "epc_efficiency", "crime_per_year", "composite_score", "transactions_3y"}
 
 
 def test_explore_csv(client):
@@ -63,38 +71,22 @@ def test_explore_csv(client):
     assert lines[1].startswith("E15,")  # cheapest high-PTAL outward code in the 2026 build
 
 
-def test_report_pdf(client):
-    r = client.post("/web/report.pdf", json={"postcode": "KT2 5AA", "asking_price": 600000, "floor_area": 75,
-                                             "prepared_by": "Agence Sørensen & Co · 런던"})
-    assert r.status_code == 200
-    assert r.headers["content-type"] == "application/pdf"
-    assert r.content[:4] == b"%PDF"
-    assert len(r.content) > 5000
+def test_explorer_and_csv_stay_free_with_paywall_on(client, monkeypatch):
+    monkeypatch.setenv("PAYWALL_ENABLED", "true")
+    assert len(client.get("/web/explore").json()["rows"]) == 249
+    assert client.get("/web/explore.csv").status_code == 200
+    page = client.get("/app").text
+    assert "const PAYWALL = true;" in page and "const PAYMENTS_AVAILABLE = false;" in page
 
 
-def test_report_pdf_without_optional_fields(client):
-    r = client.post("/web/report.pdf", json={"postcode": "E15 1AZ"})
-    assert r.status_code == 200 and r.content[:4] == b"%PDF"
+def test_old_report_pdf_route_removed(client):
+    assert client.post("/web/report.pdf", json={"postcode": "E15 1AZ"}).status_code in (404, 405)
 
 
 def test_rate_limit(client):
     codes = [client.get("/web/lookup", params={"postcode": "E15"}).status_code for _ in range(21)]
     assert codes[:20] == [200] * 20
     assert codes[20] == 429
-
-
-def test_paywall_enforced_server_side(client, monkeypatch):
-    monkeypatch.setenv("PAYWALL_ENABLED", "true")
-    monkeypatch.setenv("STRIPE_CHECKOUT_URL", "https://checkout.stripe.com/test_placeholder")
-    d = client.get("/web/explore", params={"min_ptal": 4.5, "sort": "median_price_per_sqm", "order": "asc"}).json()
-    assert d["paywall"] is True
-    assert len(d["rows"]) == 5 and d["total_matching"] > 5
-    assert d["rows"][0]["outward_code"] == "E15"
-    assert client.get("/web/explore.csv").status_code == 402
-    r = client.post("/web/report.pdf", json={"postcode": "E15 1AZ"})
-    assert r.status_code == 402 and r.json()["checkout_url"].startswith("https://checkout.stripe.com/")
-    page = client.get("/app").text
-    assert "const PAYWALL = true;" in page and "£4.99" in page
 
 
 def test_paid_routes_still_protected(client):
