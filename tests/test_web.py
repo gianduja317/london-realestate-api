@@ -10,7 +10,9 @@ def test_root_serves_app_to_browsers_and_json_to_api_clients(client):
     r = client.get("/", headers=HTML)
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     assert "London Property &amp; ESG Risk Checker" in r.text or "London Property & ESG Risk Checker" in r.text
-    assert "671,447 Sales" in r.text and "112,996 Postcodes" in r.text
+    # trust strip: live build counts, not hard-coded marketing numbers
+    for text in ("Sold transactions", "671,447", "London postcodes", "112,996", "Official UK Gov Open Data"):
+        assert text in r.text, text
     assert "Not a formal RICS valuation or financial advice." in r.text
     assert "{{" not in r.text  # every template placeholder substituted
 

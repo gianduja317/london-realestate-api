@@ -5,140 +5,225 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{APP_TITLE}}</title>
 <meta name="description" content="Check any London postcode against official UK government data: sold prices per m², 5-year growth, transport access, EPC efficiency, crime and deprivation. Get a London Offer Pack for a specific home.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap" rel="stylesheet">
 <script src="https://cdn.tailwindcss.com"></script>
-<style>
-  body { font-feature-settings: "tnum" 1; }
-  .tab-active { color: #0f2042; border-color: #0f2042; }
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        fontFamily: {
+          sans: ["Inter", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
+          serif: ["Newsreader", "Georgia", "Cambria", "Times New Roman", "serif"],
+        },
+        colors: { paper: "#F8F7F4", navy: "#0F172A", "navy-2": "#1E293B", teal: { DEFAULT: "#0F766E", 50: "#F0FDFA", 100: "#CCFBF1", 700: "#0F766E", 800: "#115E59" } },
+        boxShadow: { card: "0 1px 2px rgba(15,23,42,.04), 0 4px 16px -4px rgba(15,23,42,.06)" },
+      },
+    },
+  };
+</script>
+<style type="text/tailwindcss">
+  @layer base {
+    body { font-feature-settings: "cv11" 1, "ss01" 1; }
+    .num, table, input[type=number] { font-variant-numeric: tabular-nums; }
+    input[type=number]::-webkit-inner-spin-button { opacity: .35; }
+  }
+  @layer components {
+    .card { @apply rounded-2xl border border-[#E2E8F0] bg-white shadow-card; }
+    .label { @apply text-[13px] font-medium text-slate-600; }
+    .field { @apply mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-[15px] text-navy shadow-sm transition placeholder:text-slate-400 hover:border-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15; }
+    .field-sm { @apply mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-navy shadow-sm transition hover:border-slate-400 focus:border-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-900/15; }
+    .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-lg bg-navy px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-px hover:bg-navy-2 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/30 focus-visible:ring-offset-2 active:translate-y-0 disabled:pointer-events-none disabled:opacity-60; }
+    .btn-ghost { @apply inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/15; }
+    .pill { @apply inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[.08em]; }
+    .eyebrow { @apply text-[12px] font-semibold uppercase tracking-[.12em] text-slate-500; }
+    .tab { @apply -mb-px border-b-2 border-transparent pb-3 text-[15px] font-medium text-slate-500 transition hover:text-navy; }
+    .tab-active { @apply border-navy text-navy; }
+  }
   th[data-sort] { cursor: pointer; white-space: nowrap; }
-  th[data-sort]:hover { color: #0f2042; }
-  input[type=number]::-webkit-inner-spin-button { opacity: .4; }
+  th[data-sort]:hover { color: #0F172A; }
 </style>
 </head>
-<body class="bg-white text-slate-800 antialiased">
-<header class="border-b border-slate-200">
-  <div class="max-w-5xl mx-auto px-4 py-5 sm:py-6">
-    <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-[#0f2042]">{{APP_TITLE}}</h1>
-    <p class="mt-1 text-sm text-slate-500">Official UK Gov Data ({{DATA_MONTH}}) · {{N_SALES}} Sales · {{N_POSTCODES}} Postcodes</p>
+<body class="bg-paper font-sans text-slate-700 antialiased">
+
+<!-- ============================== HERO ============================== -->
+<header class="bg-paper">
+  <div class="mx-auto max-w-6xl px-5 pt-10 pb-10 sm:pt-14 sm:pb-12">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="pill bg-navy text-white">Official data</span>
+      <span class="pill bg-teal-100 text-teal-800">Free beta</span>
+    </div>
+    <h1 class="mt-5 max-w-3xl font-serif text-[2.1rem] font-semibold leading-[1.1] tracking-tight text-navy sm:text-5xl">{{APP_TITLE}}</h1>
+    <p class="mt-4 max-w-2xl text-[17px] leading-relaxed text-slate-600">Check any London postcode against official UK government data, then get an evidence-based
+      Offer Pack for the specific home you are looking at.</p>
   </div>
-  <nav class="max-w-5xl mx-auto px-4 flex gap-6 text-sm font-medium" role="tablist">
-    <button id="tab-check" role="tab" aria-selected="true" class="tab-active border-b-2 pb-3 -mb-px">Postcode Check</button>
-    <button id="tab-explore" role="tab" aria-selected="false" class="border-b-2 border-transparent pb-3 -mb-px text-slate-500 hover:text-slate-800">Area Explorer</button>
-  </nav>
 </header>
 
-<main class="max-w-5xl mx-auto px-4 py-6">
-  <!-- ============================== TAB 1 ============================== -->
-  <section id="panel-check" role="tabpanel">
-    <form id="check-form" class="flex flex-wrap gap-3 items-end" novalidate>
-      <label class="block w-full sm:w-64">
-        <span class="text-xs font-medium text-slate-600">London postcode</span>
-        <input id="in-postcode" required maxlength="10" autocomplete="postal-code" placeholder="e.g. E15 1AZ"
-               class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 uppercase placeholder:normal-case focus:outline-none focus:ring-2 focus:ring-[#0f2042]">
-      </label>
-      <button type="submit" id="btn-check"
-              class="rounded-md bg-[#0f2042] px-5 py-2 text-sm font-semibold text-white hover:bg-[#1c3566] disabled:opacity-60">Check area</button>
-      <span id="check-status" class="text-sm text-slate-500 self-center" aria-live="polite"></span>
-    </form>
+<!-- ============================ TRUST STRIP ============================ -->
+<section aria-label="Data coverage" class="border-y border-[#E2E8F0] bg-white">
+  <dl class="mx-auto grid max-w-6xl grid-cols-2 gap-y-5 px-5 py-6 md:grid-cols-4 md:divide-x md:divide-[#E2E8F0]">
+    <div class="md:px-6 md:first:pl-0">
+      <dt class="text-[13px] text-slate-500">Sold transactions</dt>
+      <dd class="num mt-1 font-serif text-2xl font-semibold text-navy">{{N_SALES}}</dd>
+    </div>
+    <div class="md:px-6">
+      <dt class="text-[13px] text-slate-500">London postcodes</dt>
+      <dd class="num mt-1 font-serif text-2xl font-semibold text-navy">{{N_POSTCODES}}</dd>
+    </div>
+    <div class="md:px-6">
+      <dt class="text-[13px] text-slate-500">Sales up to</dt>
+      <dd class="num mt-1 font-serif text-2xl font-semibold text-navy">{{DATA_MONTH}}</dd>
+    </div>
+    <div class="md:px-6">
+      <dt class="text-[13px] text-slate-500">Source</dt>
+      <dd class="mt-1 text-[15px] font-semibold leading-snug text-navy">Official UK Gov Open Data <span class="font-medium text-teal-700">(OGL v3.0)</span></dd>
+    </div>
+  </dl>
+</section>
 
-    <div id="result" class="hidden mt-6">
-      <div class="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 class="text-lg font-semibold text-[#0f2042]"><span id="r-postcode"></span> <span class="text-slate-400 font-normal">·</span> <span id="r-outward" class="text-slate-500 font-normal"></span></h2>
-        <p id="r-basis" class="text-xs text-slate-500 max-w-xl"></p>
+<main class="mx-auto max-w-6xl px-5 pb-16 pt-10">
+  <nav class="flex gap-8 border-b border-[#E2E8F0]" role="tablist">
+    <button id="tab-check" role="tab" aria-selected="true" class="tab tab-active">Postcode Check</button>
+    <button id="tab-explore" role="tab" aria-selected="false" class="tab border-transparent text-slate-500">Area Explorer</button>
+  </nav>
+
+  <!-- ============================== TAB 1 ============================== -->
+  <section id="panel-check" role="tabpanel" class="pt-8">
+    <div class="card p-5 sm:p-7">
+      <form id="check-form" class="flex flex-wrap items-end gap-4" novalidate>
+        <label class="block w-full sm:w-72">
+          <span class="label">London postcode</span>
+          <input id="in-postcode" required maxlength="10" autocomplete="postal-code" placeholder="e.g. E15 1AZ"
+                 class="field uppercase placeholder:normal-case">
+        </label>
+        <button type="submit" id="btn-check" class="btn-primary">Check area</button>
+        <span id="check-status" class="self-center text-sm text-slate-500" aria-live="polite"></span>
+      </form>
+    </div>
+
+    <div id="result" class="hidden mt-10">
+      <div class="flex flex-wrap items-baseline justify-between gap-3">
+        <h2 class="font-serif text-3xl font-semibold tracking-tight text-navy"><span id="r-postcode"></span> <span class="font-sans text-xl font-normal text-slate-300">·</span> <span id="r-outward" class="font-sans text-lg font-normal text-slate-500"></span></h2>
+        <p id="r-basis" class="max-w-xl text-xs leading-relaxed text-slate-500"></p>
       </div>
-      <h3 class="mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">Area market · all property types</h3>
-      <div id="cards-market" class="mt-2 grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
-      <h3 class="mt-5 text-xs font-semibold uppercase tracking-wide text-slate-500">Location &amp; ESG</h3>
-      <div id="cards-esg" class="mt-2 grid grid-cols-2 lg:grid-cols-4 gap-3"></div>
+      <h3 class="eyebrow mt-8">Area market · all property types</h3>
+      <div id="cards-market" class="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4"></div>
+      <h3 class="eyebrow mt-8">Location &amp; ESG</h3>
+      <div id="cards-esg" class="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4"></div>
 
       <!-- Offer Pack: the paid figures are only ever inside the PDF, never on this page -->
-      <div id="offer" class="mt-8 rounded-xl border-2 border-[#0f2042] p-4 sm:p-6">
-        <div class="flex flex-wrap items-center gap-3">
-          <h3 class="text-lg font-bold text-[#0f2042]">{{PRODUCT_NAME}}</h3>
-          <span id="offer-badge" class="rounded-full px-2.5 py-0.5 text-xs font-semibold"></span>
-        </div>
-        <p class="mt-2 text-sm text-slate-600 max-w-3xl">Looking at a specific home here? A 3-page PDF with the typical price range for
-          its size from nearby sales of the same type, where the asking price sits and how strong the sales evidence is, the
-          yearly price trend for flats and houses, cheaper areas with similar transport and crime, and tailored questions
-          to ask the estate agent, including the planned 2030 EPC C standard for rented homes.</p>
-        <p id="offer-outward-note" class="hidden mt-3 text-sm font-medium text-amber-700">Enter a full postcode (for example E15 1AZ) above to get an Offer Pack.</p>
-        <form id="offer-form" class="mt-4 grid grid-cols-2 lg:grid-cols-4 gap-3 items-end" novalidate>
-          <fieldset class="col-span-2 lg:col-span-1">
-            <legend class="text-xs font-medium text-slate-600">Property type *</legend>
-            <div class="mt-1 flex rounded-md border border-slate-300 overflow-hidden text-sm">
-              <label class="flex-1"><input type="radio" name="ptype" value="flat" class="peer sr-only" checked><span class="block text-center px-3 py-2 cursor-pointer peer-checked:bg-[#0f2042] peer-checked:text-white">Flat</span></label>
-              <label class="flex-1 border-l border-slate-300"><input type="radio" name="ptype" value="house" class="peer sr-only"><span class="block text-center px-3 py-2 cursor-pointer peer-checked:bg-[#0f2042] peer-checked:text-white">House</span></label>
+      <div id="offer" class="card mt-12 overflow-hidden border-t-4 border-t-teal-700">
+        <div class="grid gap-0 md:grid-cols-12">
+          <div class="border-b border-[#E2E8F0] bg-[#FBFAF8] p-6 sm:p-8 md:col-span-5 md:border-b-0 md:border-r">
+            <div class="flex flex-wrap items-center gap-2.5">
+              <h3 class="font-serif text-[1.7rem] font-semibold leading-tight text-navy">{{PRODUCT_NAME}}</h3>
+              <span id="offer-badge" class="pill"></span>
             </div>
-          </fieldset>
-          <label class="block">
-            <span class="text-xs font-medium text-slate-600">Floor area (m²) *</span>
-            <input id="in-area" type="number" min="15" max="2000" step="1" inputmode="decimal" placeholder="e.g. 62"
-                   class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#0f2042]">
-          </label>
-          <label class="block">
-            <span class="text-xs font-medium text-slate-600">Asking price (£) *</span>
-            <input id="in-price" type="number" min="10000" step="1000" inputmode="numeric" placeholder="e.g. 450000"
-                   class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-[#0f2042]">
-          </label>
-          <label class="block">
-            <span class="text-xs font-medium text-slate-600">EPC rating</span>
-            <select id="in-epc" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 bg-white">
-              <option value="">Not sure</option><option>A</option><option>B</option><option>C</option><option>D</option><option>E</option><option>F</option><option>G</option>
-            </select>
-          </label>
-          <label class="block">
-            <span class="text-xs font-medium text-slate-600">Tenure</span>
-            <select id="in-tenure" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 bg-white">
-              <option value="">Not sure</option><option value="freehold">Freehold</option><option value="leasehold">Leasehold</option><option value="share_of_freehold">Share of freehold</option>
-            </select>
-          </label>
-          <label class="block">
-            <span class="text-xs font-medium text-slate-600">Plan</span>
-            <select id="in-intent" class="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 bg-white">
-              <option value="">Not sure</option><option value="live">Live in it</option><option value="let">Let it out</option>
-            </select>
-          </label>
-          <div class="col-span-2 flex flex-wrap items-center gap-3">
-            <button type="submit" id="btn-offer" class="rounded-md bg-[#0f2042] px-5 py-2 text-sm font-semibold text-white hover:bg-[#1c3566] disabled:opacity-60"></button>
-            <span id="offer-status" class="text-sm text-slate-500" aria-live="polite"></span>
+            <p class="mt-3 text-[15px] leading-relaxed text-slate-600">Looking at a specific home here? Enter its details and get an
+              evidence-based PDF to take into your offer.</p>
+            <p class="eyebrow mt-7">What's inside your 3-page PDF</p>
+            <ol class="mt-4 space-y-5">
+              <li class="flex gap-4">
+                <span class="num flex h-7 w-7 flex-none items-center justify-center rounded-full bg-navy text-[13px] font-semibold text-white">1</span>
+                <div><p class="font-semibold text-navy">Nearby sold £/m² range</p>
+                  <p class="mt-0.5 text-sm leading-relaxed text-slate-600">Where the asking price sits against recent sales of the same type, with an evidence rating.</p></div>
+              </li>
+              <li class="flex gap-4">
+                <span class="num flex h-7 w-7 flex-none items-center justify-center rounded-full bg-navy text-[13px] font-semibold text-white">2</span>
+                <div><p class="font-semibold text-navy">Market context</p>
+                  <p class="mt-0.5 text-sm leading-relaxed text-slate-600">Yearly flat vs house price trend, and cheaper areas within 10 km with similar transport, crime and EPC.</p></div>
+              </li>
+              <li class="flex gap-4">
+                <span class="num flex h-7 w-7 flex-none items-center justify-center rounded-full bg-navy text-[13px] font-semibold text-white">3</span>
+                <div><p class="font-semibold text-navy">Estate agent checklist</p>
+                  <p class="mt-0.5 text-sm leading-relaxed text-slate-600">Tailored questions plus 2026/2030 UK regulation flags: EPC standards, leasehold, building safety, Renters' Rights Act.</p></div>
+              </li>
+            </ol>
           </div>
-        </form>
+
+          <div class="p-6 sm:p-8 md:col-span-7">
+            <p id="offer-outward-note" class="hidden rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-800">Enter a full postcode (for example E15 1AZ) above to get an Offer Pack.</p>
+            <form id="offer-form" class="grid grid-cols-2 items-end gap-x-4 gap-y-5" novalidate>
+              <fieldset class="col-span-2">
+                <legend class="label">Property type *</legend>
+                <div class="mt-1.5 grid grid-cols-2 gap-1 rounded-lg border border-slate-300 bg-slate-50 p-1 text-sm font-medium">
+                  <label><input type="radio" name="ptype" value="flat" class="peer sr-only" checked><span class="block cursor-pointer rounded-md px-3 py-2 text-center text-slate-600 transition hover:text-navy peer-checked:bg-navy peer-checked:text-white peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-slate-900/20">Flat</span></label>
+                  <label><input type="radio" name="ptype" value="house" class="peer sr-only"><span class="block cursor-pointer rounded-md px-3 py-2 text-center text-slate-600 transition hover:text-navy peer-checked:bg-navy peer-checked:text-white peer-checked:shadow-sm peer-focus-visible:ring-2 peer-focus-visible:ring-slate-900/20">House</span></label>
+                </div>
+              </fieldset>
+              <label class="col-span-2 block sm:col-span-1">
+                <span class="label">Floor area (m²) *</span>
+                <input id="in-area" type="number" min="15" max="2000" step="1" inputmode="decimal" placeholder="e.g. 62" class="field">
+              </label>
+              <label class="col-span-2 block sm:col-span-1">
+                <span class="label">Asking price (£) *</span>
+                <input id="in-price" type="number" min="10000" step="1000" inputmode="numeric" placeholder="e.g. 450000" class="field">
+              </label>
+              <label class="block">
+                <span class="label">EPC rating</span>
+                <select id="in-epc" class="field">
+                  <option value="">Not sure</option><option>A</option><option>B</option><option>C</option><option>D</option><option>E</option><option>F</option><option>G</option>
+                </select>
+              </label>
+              <label class="block">
+                <span class="label">Tenure</span>
+                <select id="in-tenure" class="field">
+                  <option value="">Not sure</option><option value="freehold">Freehold</option><option value="leasehold">Leasehold</option><option value="share_of_freehold">Share of freehold</option>
+                </select>
+              </label>
+              <label class="col-span-2 block">
+                <span class="label">Plan</span>
+                <select id="in-intent" class="field">
+                  <option value="">Not sure</option><option value="live">Live in it</option><option value="let">Let it out</option>
+                </select>
+              </label>
+              <div class="col-span-2 flex flex-wrap items-center gap-4 pt-1">
+                <button type="submit" id="btn-offer" class="btn-primary w-full px-6 py-3 text-[15px] sm:w-auto"></button>
+                <span id="offer-status" class="text-sm text-slate-500" aria-live="polite"></span>
+              </div>
+            </form>
+          </div>
+        </div>
       </div>
     </div>
   </section>
 
   <!-- ============================== TAB 2 ============================== -->
-  <section id="panel-explore" role="tabpanel" class="hidden">
-    <p class="text-sm text-slate-500">Outward codes with at least 20 priced sales in the recent window. Click a column to sort.</p>
-    <form id="filter-form" class="mt-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-end">
-      <label class="block"><span class="text-xs font-medium text-slate-600">Max median £/m²</span>
-        <input name="max_price" type="number" min="0" step="250" class="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"></label>
-      <label class="block"><span class="text-xs font-medium text-slate-600">Min PTAL</span>
-        <input name="min_ptal" type="number" min="0" max="6.5" step="0.5" class="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"></label>
-      <label class="block"><span class="text-xs font-medium text-slate-600">Min EPC</span>
-        <input name="min_epc" type="number" min="0" max="100" step="1" class="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"></label>
-      <label class="block"><span class="text-xs font-medium text-slate-600">Max crime / yr</span>
-        <input name="max_crime" type="number" min="0" step="25" class="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"></label>
-      <label class="block"><span class="text-xs font-medium text-slate-600">Min 5Y CAGR (%)</span>
-        <input name="min_cagr" type="number" step="0.5" class="mt-1 w-full rounded-md border border-slate-300 px-2 py-1.5 text-sm"></label>
-      <div class="flex gap-2">
-        <button type="reset" class="rounded-md border border-slate-300 px-3 py-1.5 text-sm text-slate-600 hover:bg-slate-50">Reset</button>
-      </div>
-    </form>
-    <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
-      <p id="explore-count" class="text-sm text-slate-600" aria-live="polite"></p>
-      <button id="btn-csv" class="rounded-md border border-[#0f2042] px-3 py-1.5 text-sm font-semibold text-[#0f2042] hover:bg-slate-50">Download CSV</button>
+  <section id="panel-explore" role="tabpanel" class="hidden pt-8">
+    <div class="card p-5 sm:p-7">
+      <p class="text-sm text-slate-500">Outward codes with at least 20 priced sales in the recent window. Click a column to sort.</p>
+      <form id="filter-form" class="mt-5 grid grid-cols-2 items-end gap-4 sm:grid-cols-3 lg:grid-cols-6">
+        <label class="block"><span class="label">Max median £/m²</span>
+          <input name="max_price" type="number" min="0" step="250" class="field-sm"></label>
+        <label class="block"><span class="label">Min PTAL</span>
+          <input name="min_ptal" type="number" min="0" max="6.5" step="0.5" class="field-sm"></label>
+        <label class="block"><span class="label">Min EPC</span>
+          <input name="min_epc" type="number" min="0" max="100" step="1" class="field-sm"></label>
+        <label class="block"><span class="label">Max crime / yr</span>
+          <input name="max_crime" type="number" min="0" step="25" class="field-sm"></label>
+        <label class="block"><span class="label">Min 5Y CAGR (%)</span>
+          <input name="min_cagr" type="number" step="0.5" class="field-sm"></label>
+        <div class="flex gap-2">
+          <button type="reset" class="btn-ghost">Reset</button>
+        </div>
+      </form>
     </div>
-    <div class="mt-3 overflow-x-auto rounded-lg border border-slate-200">
+    <div class="mt-6 flex flex-wrap items-center justify-between gap-3">
+      <p id="explore-count" class="num text-sm text-slate-600" aria-live="polite"></p>
+      <button id="btn-csv" class="btn-ghost border-navy font-semibold text-navy">Download CSV</button>
+    </div>
+    <div class="card mt-3 overflow-x-auto">
       <table class="min-w-full text-sm">
-        <thead class="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <thead class="border-b border-[#E2E8F0] bg-[#FBFAF8] text-left text-[11px] font-semibold uppercase tracking-[.08em] text-slate-500">
           <tr>
-            <th data-sort="outward_code" class="px-3 py-2">Outward</th>
-            <th data-sort="median_price_per_sqm" class="px-3 py-2 text-right">Median £/m²</th>
-            <th data-sort="ptal" class="px-3 py-2 text-right">PTAL</th>
-            <th data-sort="cagr_5y_pct" class="px-3 py-2 text-right">5Y CAGR</th>
-            <th data-sort="epc_efficiency" class="px-3 py-2 text-right">EPC</th>
-            <th data-sort="crime_per_year" class="px-3 py-2 text-right">Crime/yr</th>
-            <th data-sort="composite_score" class="px-3 py-2 text-right">Score</th>
+            <th data-sort="outward_code" class="px-4 py-3">Outward</th>
+            <th data-sort="median_price_per_sqm" class="px-4 py-3 text-right">Median £/m²</th>
+            <th data-sort="ptal" class="px-4 py-3 text-right">PTAL</th>
+            <th data-sort="cagr_5y_pct" class="px-4 py-3 text-right">5Y CAGR</th>
+            <th data-sort="epc_efficiency" class="px-4 py-3 text-right">EPC</th>
+            <th data-sort="crime_per_year" class="px-4 py-3 text-right">Crime/yr</th>
+            <th data-sort="composite_score" class="px-4 py-3 text-right">Score</th>
           </tr>
         </thead>
         <tbody id="explore-body" class="divide-y divide-slate-100"></tbody>
@@ -146,18 +231,18 @@
     </div>
   </section>
 
-  <p class="mt-10 text-xs font-semibold text-slate-600">{{DISCLAIMER}}</p>
+  <p class="mt-14 text-xs font-semibold text-slate-600">{{DISCLAIMER}}</p>
 </main>
 
-<footer class="border-t border-slate-200">
-  <div class="max-w-5xl mx-auto px-4 py-5 text-xs leading-relaxed text-slate-500">
+<footer class="border-t border-[#E2E8F0] bg-white">
+  <div class="mx-auto max-w-6xl px-5 py-8 text-xs leading-relaxed text-slate-500">
     Sources: HM Land Registry Price Paid Data; MHCLG Energy Performance Certificates; ONS Postcode Directory;
     English Indices of Deprivation 2025; DEFRA PM2.5; data.police.uk; TfL PTAL 2015 (Open Government Licence v2.0).
     Contains HM Land Registry data © Crown copyright and database right 2026. Contains public sector information licensed under the
-    <a class="underline" href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" rel="noopener">Open Government Licence v3.0</a>.
+    <a class="underline hover:text-navy" href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" rel="noopener">Open Government Licence v3.0</a>.
     Contains OS data © Crown copyright and database right 2026. Contains Royal Mail data © Royal Mail copyright and database right 2026.
     Contains National Statistics data © Crown copyright and database right 2026.
-    · <a class="underline" href="/docs">API docs</a> · <a class="underline" href="/health">Data build</a>
+    · <a class="underline hover:text-navy" href="/docs">API docs</a> · <a class="underline hover:text-navy" href="/health">Data build</a>
   </div>
 </footer>
 
@@ -207,10 +292,10 @@
   // ---------------- tab 1: free area check ----------------
   let last = null;
   function card(label, value, note) {
-    const c = el("div", "rounded-lg border border-slate-200 bg-slate-50 p-3 sm:p-4");
-    c.append(el("p", "text-xs font-medium text-slate-500", label));
-    c.append(el("p", "mt-1 text-xl sm:text-2xl font-bold text-[#0f2042]", value));
-    if (note) c.append(el("p", "mt-1 text-xs text-slate-500", note));
+    const c = el("div", "card p-4 sm:p-5");
+    c.append(el("p", "text-[13px] font-medium text-slate-500", label));
+    c.append(el("p", "num mt-2 font-serif text-2xl sm:text-[1.75rem] font-semibold leading-none text-navy", value));
+    if (note) c.append(el("p", "mt-2 text-xs leading-snug text-slate-500", note));
     return c;
   }
 
@@ -256,8 +341,8 @@
 
   // ---------------- Offer Pack ----------------
   const badge = $("offer-badge");
-  if (PAYWALL) { badge.textContent = PRICE_LABEL; badge.className += " bg-[#0f2042] text-white"; }
-  else { badge.textContent = "Free Beta · " + PRICE_LABEL + " later"; badge.className += " bg-emerald-100 text-emerald-800"; }
+  if (PAYWALL) { badge.textContent = PRICE_LABEL; badge.className += " bg-navy text-white"; }
+  else { badge.textContent = "Free Beta · " + PRICE_LABEL + " later"; badge.className += " bg-teal-100 text-teal-800"; }
   $("btn-offer").textContent = PAYWALL ? "Buy Offer Pack · " + PRICE_LABEL : "Get my Offer Pack (Free Beta)";
 
   function offerBody() {
@@ -302,7 +387,7 @@
       const st = $("offer-status");
       st.textContent = "Downloaded. ";
       if (FEEDBACK_URL) {
-        const fb = el("a", "underline text-slate-600", "Tell us what was useful or missing");
+        const fb = el("a", "font-medium text-teal-700 underline underline-offset-2 hover:text-teal-800", "Tell us what was useful or missing");
         fb.href = FEEDBACK_URL; fb.target = "_blank"; fb.rel = "noopener";
         st.append(fb);
       }
@@ -364,7 +449,7 @@
     const tr = el("tr", "hover:bg-slate-50");
     const cells = [r.outward_code, gbp(r.median_price_per_sqm), num(r.ptal, 2), pct(r.cagr_5y_pct), num(r.epc_efficiency),
                    r.crime_per_year == null ? "—" : Math.round(r.crime_per_year).toLocaleString("en-GB"), num(r.composite_score)];
-    cells.forEach((v, i) => tr.append(el("td", "px-3 py-2 " + (i === 0 ? "font-semibold text-[#0f2042]" : "text-right tabular-nums"), v)));
+    cells.forEach((v, i) => tr.append(el("td", "px-4 py-2.5 " + (i === 0 ? "font-semibold text-navy" : "num text-right tabular-nums text-slate-700"), v)));
     return tr;
   }
 
