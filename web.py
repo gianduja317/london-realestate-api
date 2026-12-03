@@ -246,6 +246,8 @@ def render_app_html() -> str:
         "{{DATA_MONTH}}": month,
         "{{N_SALES}}": f"{info.get('n_input_rows', 0):,}",
         "{{N_POSTCODES}}": f"{info.get('n_postcodes', 0):,}",
+        "{{EXPLORER_MIN_SALES}}": str(EXPLORER_MIN_TX),
+        "{{RECENT_FROM_YEAR}}": str((info.get("window_recent_3y") or ["2024"])[0]),
         "{{PAYWALL_ENABLED}}": "true" if cfg["paywall"] else "false",
         "{{PAYMENTS_AVAILABLE}}": "true" if cfg["payments_available"] else "false",
         "{{CHECKOUT_URL}}": (cfg["checkout_url"] or "").replace('"', "%22"),

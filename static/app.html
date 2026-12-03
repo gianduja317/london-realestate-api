@@ -198,7 +198,7 @@
   <!-- ============================== TAB 2 ============================== -->
   <section id="panel-explore" role="tabpanel" class="hidden pt-8">
     <div class="card p-5 sm:p-7">
-      <p class="text-sm text-slate-500">Outward codes with at least 20 priced sales in the recent window. Click a column to sort.</p>
+      <p class="text-sm leading-relaxed text-slate-500">London areas (e.g. E15, SW11) with {{EXPLORER_MIN_SALES}}+ sales since {{RECENT_FROM_YEAR}}, so every figure is reliable. Tap a column to sort.</p>
       <form id="filter-form" class="mt-5 grid grid-cols-2 items-end gap-4 sm:grid-cols-3 lg:grid-cols-6">
         <label class="block"><span class="label">Max median £/m²</span>
           <input name="max_price" type="number" min="0" step="250" class="field-sm"></label>
@@ -443,7 +443,7 @@
   function renderTable(rows) {
     const body = $("explore-body"); body.replaceChildren();
     for (const r of rows) body.append(row(r));
-    $("explore-count").textContent = rows.length.toLocaleString("en-GB") + " matching outward code" + (rows.length === 1 ? "" : "s");
+    $("explore-count").textContent = rows.length.toLocaleString("en-GB") + " matching area" + (rows.length === 1 ? "" : "s");
     for (const th of document.querySelectorAll("th[data-sort]")) {
       const on = th.dataset.sort === explore.sort;
       th.setAttribute("aria-sort", on ? (explore.order === "asc" ? "ascending" : "descending") : "none");

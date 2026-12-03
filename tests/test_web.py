@@ -31,6 +31,7 @@ def test_app_route_offers_free_beta_offer_pack(client):
     assert "valuation report" not in r.text.lower()
     assert "{{" not in r.text and "Contains National Statistics data" in r.text
     assert ">London Property Intelligence</h1>" in r.text and "/static/hero-london.jpg" in r.text
+    assert "London areas (e.g. E15, SW11) with 20+ sales since 2024" in r.text
     assert "Waking up server" in r.text and 'const CHECKOUT_URL = "";' in r.text
     assert 'const FEEDBACK_URL = "https://github.com/' in r.text
 
