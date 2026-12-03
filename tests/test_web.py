@@ -32,6 +32,11 @@ def test_app_route_offers_free_beta_offer_pack(client):
     assert "{{" not in r.text and "Contains National Statistics data" in r.text
     assert ">London Property Intelligence</h1>" in r.text and "/static/hero-london.jpg" in r.text
     assert "London areas (e.g. E15, SW11) with 20+ sales since 2024" in r.text
+    # explorer filters are plain-English chips; their names match the /web/explore.csv parameters
+    assert "Find areas that fit you" in r.text and 'data-preset="commute"' in r.text
+    for name in ("max_price", "min_ptal", "min_epc", "max_crime", "min_cagr"):
+        assert f'name="{name}"' in r.text, name
+    assert "Min PTAL" not in r.text and "Min 5Y CAGR" not in r.text
     assert "Waking up server" in r.text and 'const CHECKOUT_URL = "";' in r.text
     assert 'const FEEDBACK_URL = "https://github.com/' in r.text
 

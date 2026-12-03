@@ -49,6 +49,18 @@
     background-position: center 60%;
   }
   th[data-sort] { cursor: pointer; white-space: nowrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: .5rem; }
+  .chip { display: inline-flex; align-items: center; cursor: pointer; user-select: none; border-radius: 9999px;
+          border: 1px solid #CBD5E1; background: #fff; padding: .4rem .85rem; font-size: .8125rem; font-weight: 500;
+          color: #334155; transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s; }
+  .chip:hover { border-color: #94A3B8; color: #0F172A; }
+  .chip-input:checked + .chip { background: #0F172A; border-color: #0F172A; color: #fff; box-shadow: 0 1px 2px rgba(15,23,42,.15); }
+  .chip-input:focus-visible + .chip { box-shadow: 0 0 0 3px rgba(15,23,42,.15); }
+  .preset { display: inline-flex; align-items: center; gap: .35rem; border-radius: 9999px; border: 1px solid #E2E8F0;
+            background: #F8F7F4; padding: .45rem .95rem; font-size: .8125rem; font-weight: 600; color: #0F172A;
+            transition: background-color .15s, border-color .15s, transform .15s; }
+  .preset:hover { border-color: #0F766E; background: #F0FDFA; transform: translateY(-1px); }
+  .preset[aria-pressed="true"] { border-color: #0F766E; background: #CCFBF1; color: #115E59; }
   th[data-sort]:hover { color: #0F172A; }
 </style>
 </head>
@@ -198,38 +210,95 @@
   <!-- ============================== TAB 2 ============================== -->
   <section id="panel-explore" role="tabpanel" class="hidden pt-8">
     <div class="card p-5 sm:p-7">
-      <p class="text-sm leading-relaxed text-slate-500">London areas (e.g. E15, SW11) with {{EXPLORER_MIN_SALES}}+ sales since {{RECENT_FROM_YEAR}}, so every figure is reliable. Tap a column to sort.</p>
-      <form id="filter-form" class="mt-5 grid grid-cols-2 items-end gap-4 sm:grid-cols-3 lg:grid-cols-6">
-        <label class="block"><span class="label">Max median £/m²</span>
-          <input name="max_price" type="number" min="0" step="250" class="field-sm"></label>
-        <label class="block"><span class="label">Min PTAL</span>
-          <input name="min_ptal" type="number" min="0" max="6.5" step="0.5" class="field-sm"></label>
-        <label class="block"><span class="label">Min EPC</span>
-          <input name="min_epc" type="number" min="0" max="100" step="1" class="field-sm"></label>
-        <label class="block"><span class="label">Max crime / yr</span>
-          <input name="max_crime" type="number" min="0" step="25" class="field-sm"></label>
-        <label class="block"><span class="label">Min 5Y CAGR (%)</span>
-          <input name="min_cagr" type="number" step="0.5" class="field-sm"></label>
-        <div class="flex gap-2">
-          <button type="reset" class="btn-ghost">Reset</button>
+      <div class="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 class="font-serif text-2xl font-semibold text-navy">Find areas that fit you</h2>
+        <p class="text-sm leading-relaxed text-slate-500">London areas (e.g. E15, SW11) with {{EXPLORER_MIN_SALES}}+ sales since {{RECENT_FROM_YEAR}}, so every figure is reliable. Tap a column to sort.</p>
+      </div>
+
+      <div class="mt-5 flex flex-wrap items-center gap-2" aria-label="Quick start">
+        <span class="mr-1 text-[13px] font-medium text-slate-500">Quick start:</span>
+        <button type="button" class="preset" data-preset="commute">🚇 Easy commute</button>
+        <button type="button" class="preset" data-preset="quiet">🌳 Quieter streets</button>
+        <button type="button" class="preset" data-preset="energy">💡 Lower energy bills</button>
+        <button type="button" class="preset" data-preset="value">💷 Best value</button>
+      </div>
+
+      <form id="filter-form" class="mt-6 grid gap-x-8 gap-y-6 border-t border-[#E2E8F0] pt-6 md:grid-cols-2 lg:grid-cols-3" novalidate>
+        <input type="hidden" name="max_price" id="hid-max-price" value="">
+
+        <fieldset class="lg:row-span-2">
+          <legend class="label">What's your budget?</legend>
+          <div class="relative mt-1.5">
+            <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">£</span>
+            <input id="in-budget" type="number" min="0" step="10000" inputmode="numeric" placeholder="e.g. 500000" class="field !mt-0 pl-7">
+          </div>
+          <p class="mt-3 text-[13px] text-slate-500">For a home of about</p>
+          <div class="chips mt-1.5">
+            <label><input type="radio" name="size_m2" value="50" class="chip-input sr-only"><span class="chip">1-bed flat · 50 m²</span></label>
+            <label><input type="radio" name="size_m2" value="70" class="chip-input sr-only" checked><span class="chip">2-bed flat · 70 m²</span></label>
+            <label><input type="radio" name="size_m2" value="100" class="chip-input sr-only"><span class="chip">3-bed · 100 m²</span></label>
+            <label><input type="radio" name="size_m2" value="130" class="chip-input sr-only"><span class="chip">Family house · 130 m²</span></label>
+          </div>
+          <p id="budget-note" class="num mt-2.5 text-[13px] text-slate-500"></p>
+        </fieldset>
+
+        <fieldset>
+          <legend class="label">Getting around <span class="font-normal text-slate-400">· public transport</span></legend>
+          <div class="chips mt-1.5">
+            <label><input type="radio" name="min_ptal" value="" class="chip-input sr-only" checked><span class="chip">Any</span></label>
+            <label><input type="radio" name="min_ptal" value="3" class="chip-input sr-only"><span class="chip">Fair or better</span></label>
+            <label><input type="radio" name="min_ptal" value="4" class="chip-input sr-only"><span class="chip">Good or better</span></label>
+            <label><input type="radio" name="min_ptal" value="5" class="chip-input sr-only"><span class="chip">Excellent</span></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend class="label">Safety <span class="font-normal text-slate-400">· recorded crime</span></legend>
+          <div class="chips mt-1.5">
+            <label><input type="radio" name="max_crime" value="" class="chip-input sr-only" checked><span class="chip">Any</span></label>
+            <label><input type="radio" name="max_crime" value="" data-pct="0.67" class="chip-input sr-only"><span class="chip">Average or lower</span></label>
+            <label><input type="radio" name="max_crime" value="" data-pct="0.33" class="chip-input sr-only"><span class="chip">Lower than most</span></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend class="label">Energy efficiency <span class="font-normal text-slate-400">· EPC</span></legend>
+          <div class="chips mt-1.5">
+            <label><input type="radio" name="min_epc" value="" class="chip-input sr-only" checked><span class="chip">Any</span></label>
+            <label><input type="radio" name="min_epc" value="" data-pct="0.5" class="chip-input sr-only"><span class="chip">Above London average</span></label>
+            <label><input type="radio" name="min_epc" value="69" class="chip-input sr-only"><span class="chip">Mostly C-rated</span></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend class="label">Price trend <span class="font-normal text-slate-400">· past 5 years</span></legend>
+          <div class="chips mt-1.5">
+            <label><input type="radio" name="min_cagr" value="" class="chip-input sr-only" checked><span class="chip">Any</span></label>
+            <label><input type="radio" name="min_cagr" value="0" class="chip-input sr-only"><span class="chip">Holding value</span></label>
+            <label><input type="radio" name="min_cagr" value="1" class="chip-input sr-only"><span class="chip">Rising</span></label>
+          </div>
+        </fieldset>
+
+        <div class="flex items-end md:col-span-2 lg:col-span-1 lg:justify-end">
+          <button type="reset" class="btn-ghost">Clear all</button>
         </div>
       </form>
     </div>
     <div class="mt-6 flex flex-wrap items-center justify-between gap-3">
-      <p id="explore-count" class="num text-sm text-slate-600" aria-live="polite"></p>
+      <p id="explore-count" class="num text-sm font-medium text-slate-600" aria-live="polite"></p>
       <button id="btn-csv" class="btn-ghost border-navy font-semibold text-navy">Download CSV</button>
     </div>
     <div class="card mt-3 overflow-x-auto">
       <table class="min-w-full text-sm">
         <thead class="border-b border-[#E2E8F0] bg-[#FBFAF8] text-left text-[11px] font-semibold uppercase tracking-[.08em] text-slate-500">
           <tr>
-            <th data-sort="outward_code" class="px-4 py-3">Outward</th>
-            <th data-sort="median_price_per_sqm" class="px-4 py-3 text-right">Median £/m²</th>
-            <th data-sort="ptal" class="px-4 py-3 text-right">PTAL</th>
-            <th data-sort="cagr_5y_pct" class="px-4 py-3 text-right">5Y CAGR</th>
-            <th data-sort="epc_efficiency" class="px-4 py-3 text-right">EPC</th>
-            <th data-sort="crime_per_year" class="px-4 py-3 text-right">Crime/yr</th>
-            <th data-sort="composite_score" class="px-4 py-3 text-right">Score</th>
+            <th data-sort="outward_code" class="px-4 py-3" title="Postcode area, e.g. E15">Area</th>
+            <th data-sort="median_price_per_sqm" class="px-4 py-3 text-right" title="Median sold price per square metre, all property types, plus a rough total for the home size you picked">Typical price</th>
+            <th data-sort="ptal" class="px-4 py-3" title="TfL public transport access level (PTAL): 0 = poor, 6.5 = best">Transport</th>
+            <th data-sort="crime_per_year" class="px-4 py-3" title="Recorded crimes per year in the local area, compared with other London areas. Busy central areas score higher because of visitors.">Safety</th>
+            <th data-sort="epc_efficiency" class="px-4 py-3" title="Average EPC energy-efficiency score of local homes (69+ is roughly a C rating)">Energy</th>
+            <th data-sort="cagr_5y_pct" class="px-4 py-3" title="Average yearly change in price per m² over the past 5 years. Past trends do not predict future prices.">Price trend</th>
+            <th data-sort="composite_score" class="px-4 py-3 text-right" title="Overall score (0–100) combining price, growth, transport, energy, crime and deprivation">Overall</th>
           </tr>
         </thead>
         <tbody id="explore-body" class="divide-y divide-slate-100"></tbody>
@@ -404,16 +473,44 @@
   });
 
   // ---------------- tab 2: explorer (free) ----------------
-  const explore = { loaded: false, rows: [], sort: "composite_score", order: "desc" };
+  const explore = { loaded: false, rows: [], sort: "composite_score", order: "desc", cut: {} };
   const filterForm = $("filter-form");
+  const FILTER_KEYS = ["max_price", "min_ptal", "min_epc", "max_crime", "min_cagr"];
 
   function filters() {
     const f = {};
-    for (const [k, v] of new FormData(filterForm)) { if (v !== "" && !isNaN(parseFloat(v))) f[k] = parseFloat(v); }
+    for (const [k, v] of new FormData(filterForm)) {
+      if (FILTER_KEYS.includes(k) && v !== "" && !isNaN(parseFloat(v))) f[k] = parseFloat(v);
+    }
     return f;
   }
 
+  // London-relative cut points (recomputed from the loaded rows, so they track every data rebuild)
+  function quantile(key, p) {
+    const v = explore.rows.map((r) => r[key]).filter((x) => x != null).sort((a, b) => a - b);
+    return v.length ? v[Math.floor(p * (v.length - 1))] : null;
+  }
+  function setRelativeCuts() {
+    explore.cut = { crime33: quantile("crime_per_year", 0.33), crime67: quantile("crime_per_year", 0.67),
+                    epc50: quantile("epc_efficiency", 0.5) };
+    for (const input of filterForm.querySelectorAll("input[data-pct]")) {
+      const key = input.name === "max_crime" ? "crime_per_year" : "epc_efficiency";
+      const q = quantile(key, parseFloat(input.dataset.pct));
+      input.value = q == null ? "" : String(q);
+    }
+  }
+
+  // budget ÷ home size -> max £/m²
+  const sizeM2 = () => parseFloat((filterForm.querySelector("input[name=size_m2]:checked") || {}).value) || 70;
+  function syncBudget() {
+    const budget = parseFloat($("in-budget").value), size = sizeM2();
+    const ok = budget >= 10000;
+    $("hid-max-price").value = ok ? String(Math.round(budget / size)) : "";
+    $("budget-note").textContent = ok ? "≈ up to " + gbp(budget / size) + " per m² for " + size + " m²" : "";
+  }
+
   function applyLocal() {
+    syncBudget();
     const f = filters();
     const ok = (r) =>
       (f.max_price == null || (r.median_price_per_sqm != null && r.median_price_per_sqm <= f.max_price)) &&
@@ -436,6 +533,7 @@
       const d = await r.json();
       explore.loaded = true;
       explore.rows = d.rows;
+      setRelativeCuts();
       applyLocal();
     } catch (e) { $("explore-count").textContent = e.message; }
   }
@@ -443,6 +541,14 @@
   function renderTable(rows) {
     const body = $("explore-body"); body.replaceChildren();
     for (const r of rows) body.append(row(r));
+    if (!rows.length) {
+      const td = el("td", "px-4 py-10 text-center text-sm text-slate-500", "No areas match all of these. Try relaxing one filter, or ");
+      td.colSpan = 7;
+      const clear = el("button", "font-medium text-teal-700 underline underline-offset-2 hover:text-teal-800", "clear all");
+      clear.type = "button"; clear.onclick = () => filterForm.reset();
+      td.append(clear, document.createTextNode("."));
+      const tr = el("tr"); tr.append(td); body.append(tr);
+    }
     $("explore-count").textContent = rows.length.toLocaleString("en-GB") + " matching area" + (rows.length === 1 ? "" : "s");
     for (const th of document.querySelectorAll("th[data-sort]")) {
       const on = th.dataset.sort === explore.sort;
@@ -451,25 +557,93 @@
     }
   }
 
+  // plain-English badges; the raw figure stays visible underneath
+  const TONE = { good: "bg-teal-50 text-teal-800 ring-teal-600/20", mid: "bg-slate-100 text-slate-700 ring-slate-500/15",
+                 low: "bg-amber-50 text-amber-800 ring-amber-600/20" };
+  function badgeCell(label, tone, sub) {
+    const td = el("td", "px-4 py-2.5 align-middle");
+    td.append(el("span", "inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset " + TONE[tone], label));
+    if (sub) td.append(el("span", "num ml-2 text-xs text-slate-400", sub));
+    return td;
+  }
+  function transportBadge(v) {
+    if (v == null) return badgeCell("—", "mid");
+    const [label, tone] = v >= 5 ? ["Excellent", "good"] : v >= 4 ? ["Good", "good"] : v >= 3 ? ["Fair", "mid"] : ["Limited", "low"];
+    return badgeCell(label, tone, num(v, 1));
+  }
+  function safetyBadge(v) {
+    if (v == null) return badgeCell("—", "mid");
+    const c = explore.cut;
+    const [label, tone] = v <= c.crime33 ? ["Lower crime", "good"] : v <= c.crime67 ? ["Average", "mid"] : ["Higher crime", "low"];
+    return badgeCell(label, tone, Math.round(v).toLocaleString("en-GB") + "/yr");
+  }
+  function energyBadge(v) {
+    if (v == null) return badgeCell("—", "mid");
+    const [label, tone] = v >= 69 ? ["Mostly C+", "good"] : v >= explore.cut.epc50 ? ["Above avg", "mid"] : ["Below avg", "low"];
+    return badgeCell(label, tone, num(v, 0));
+  }
+  function trendBadge(v) {
+    if (v == null) return badgeCell("—", "mid");
+    const [label, tone] = v >= 1 ? ["Rising", "good"] : v >= 0 ? ["Steady", "mid"] : ["Cooling", "low"];
+    return badgeCell(label, tone, pct(v, 1) + "/yr");
+  }
+
   function row(r) {
-    const tr = el("tr", "hover:bg-slate-50");
-    const cells = [r.outward_code, gbp(r.median_price_per_sqm), num(r.ptal, 2), pct(r.cagr_5y_pct), num(r.epc_efficiency),
-                   r.crime_per_year == null ? "—" : Math.round(r.crime_per_year).toLocaleString("en-GB"), num(r.composite_score)];
-    cells.forEach((v, i) => tr.append(el("td", "px-4 py-2.5 " + (i === 0 ? "font-semibold text-navy" : "num text-right tabular-nums text-slate-700"), v)));
+    const tr = el("tr", "transition-colors hover:bg-slate-50");
+    tr.append(el("td", "px-4 py-2.5 font-semibold text-navy", r.outward_code));
+    const price = el("td", "num px-4 py-2.5 text-right");
+    price.append(el("div", "font-semibold text-navy", r.median_price_per_sqm == null ? "—" : gbp(r.median_price_per_sqm) + "/m²"));
+    if (r.median_price_per_sqm != null) {
+      const total = r.median_price_per_sqm * sizeM2();
+      price.append(el("div", "text-xs text-slate-400", "≈ £" + Math.round(total / 1000).toLocaleString("en-GB") + "k for " + sizeM2() + " m²"));
+    }
+    tr.append(price, transportBadge(r.ptal), safetyBadge(r.crime_per_year), energyBadge(r.epc_efficiency),
+              trendBadge(r.cagr_5y_pct), el("td", "num px-4 py-2.5 text-right font-semibold text-slate-700", num(r.composite_score)));
     return tr;
   }
 
   for (const th of document.querySelectorAll("th[data-sort]")) {
     th.addEventListener("click", () => {
       const k = th.dataset.sort;
-      explore.order = explore.sort === k && explore.order === "desc" ? "asc" : (k === "outward_code" ? "asc" : "desc");
+      explore.order = explore.sort === k && explore.order === "desc" ? "asc" : (k === "outward_code" || k === "median_price_per_sqm" || k === "crime_per_year" ? "asc" : "desc");
       explore.sort = k;
       applyLocal();
     });
   }
+
+  // quick-start presets: clear the chips, then set a sensible combination
+  const PRESETS = {
+    commute: { min_ptal: "4" },
+    quiet: { max_crime: "0.33" },
+    energy: { min_epc: "69" },
+    value: { min_ptal: "3", sort: ["median_price_per_sqm", "asc"] },
+  };
+  function pick(name, value) {
+    const inputs = [...filterForm.querySelectorAll("input[name=" + name + "]")];
+    const hit = inputs.find((i) => (i.dataset.pct || i.value) === value) || inputs[0];
+    hit.checked = true;
+  }
+  for (const b of document.querySelectorAll("[data-preset]")) {
+    b.addEventListener("click", () => {
+      const p = PRESETS[b.dataset.preset];
+      for (const name of ["min_ptal", "max_crime", "min_epc", "min_cagr"]) pick(name, p[name] || "");
+      [explore.sort, explore.order] = p.sort || ["composite_score", "desc"];
+      for (const x of document.querySelectorAll("[data-preset]")) x.setAttribute("aria-pressed", String(x === b));
+      if (!explore.loaded) loadExplore(); else applyLocal();
+    });
+  }
+
   let t = null;
   filterForm.addEventListener("input", () => { clearTimeout(t); t = setTimeout(applyLocal, 150); });
-  filterForm.addEventListener("reset", () => setTimeout(applyLocal, 0));
+  filterForm.addEventListener("change", () => {
+    for (const x of document.querySelectorAll("[data-preset]")) x.setAttribute("aria-pressed", "false");
+  });
+  filterForm.addEventListener("reset", () => setTimeout(() => {
+    $("hid-max-price").value = "";
+    for (const x of document.querySelectorAll("[data-preset]")) x.setAttribute("aria-pressed", "false");
+    if (explore.loaded) setRelativeCuts();
+    applyLocal();
+  }, 0));
   filterForm.addEventListener("submit", (ev) => { ev.preventDefault(); applyLocal(); });
 
   $("btn-csv").addEventListener("click", () => {
