@@ -1,0 +1,40 @@
+# Render Blueprint - London Real Estate & ESG Risk Scoring API
+# Deploy: Render Dashboard > New > Blueprint > select this repository.
+# Values marked "sync: false" are entered once in the dashboard (never commit secrets).
+services:
+  - type: web
+    name: london-realestate-api
+    runtime: python
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips "*"
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      # --- x402 payments ---
+      - key: ENABLE_X402
+        value: "true"
+      - key: X402_NETWORK            # base-sepolia (testnet) or base (mainnet)
+        value: base
+      - key: X402_PRICE_ATOMIC       # USDC atomic units (6 decimals): 50000 = $0.05
+        value: "50000"
+      - key: X402_PAY_TO             # your EVM wallet address that receives USDC
+        sync: false
+      - key: X402_FACILITATOR_URL    # used when CDP API credentials are absent (testnet only)
+        value: https://x402.org/facilitator
+      # --- Base mainnet only: Coinbase CDP facilitator (also add cdp-sdk to requirements.txt) ---
+      - key: CDP_API_KEY_ID
+        sync: false
+      - key: CDP_API_KEY_SECRET
+        sync: false
+      - key: RAPIDAPI_PROXY_SECRET
+        sync: false
+      # --- optional ---
+      - key: PUBLIC_BASE_URL         # custom domain; defaults to Render's RENDER_EXTERNAL_URL
+        sync: false
+      - key: MIN_TX_FOR_POSTCODE
+        value: "3"

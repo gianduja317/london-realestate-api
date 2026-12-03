@@ -1,0 +1,7 @@
+# Offline data build only (scripts/build_from_official_uk_data.py, scripts/generate_rankings.py).
+# Not installed by Render's FastAPI service.
+pandas>=2.2
+pyarrow>=15.0
+numpy>=1.26
+scipy>=1.11
+openpyxl>=3.1

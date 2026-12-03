@@ -1,0 +1,222 @@
+# London Real Estate & ESG Risk Scoring API
+
+Pay-per-call London residential property intelligence for AI agents and institutional users.
+For any London postcode the API returns transaction-based market metrics, location and ESG risk
+indicators, and a deterministic 0-100 investment score, built entirely on official UK government open
+data published under the Open Government Licence: HM Land Registry Price Paid Data (2019-2026), MHCLG EPC
+certificates, the ONS Postcode Directory, the English Indices of Deprivation 2025, DEFRA PM2.5, police.uk
+recorded crime and TfL PTAL.
+
+Production is live on Base Mainnet (`eip155:8453`) at **$0.05 USDC per successful call**. Invalid postcodes (422) and missing records (404) are never charged. Payments use the [x402](https://x402.org) protocol (v2).
+
+```
+london-realestate-api/
+├── scripts/
+│   ├── build_from_official_uk_data.py  # downloads official open data -> data/london_summary.parquet
+│   └── generate_rankings.py            # regenerates LONDON_BOROUGH_RANKINGS.md
+├── main.py               # FastAPI app: free/paid routers, x402 middleware, agent discovery
+├── scoring.py            # deterministic scoring engine (0-100, London-wide percentile)
+├── LONDON_BOROUGH_RANKINGS.md # outward-code market, growth and ESG score tables
+├── requirements.txt
+├── requirements-build.txt # offline data build only (pandas, scipy, openpyxl)
+├── render.yaml           # Render.com Blueprint (free tier)
+├── README.md
+└── data/
+    ├── london_summary.parquet # build_info provenance embedded in the Parquet metadata
+    └── raw_official/          # downloaded source files (git-ignored)
+```
+
+## Free preview
+
+Try the live E20 1EJ result without a wallet:
+
+```bash
+curl https://london-realestate-api.onrender.com/api/v1/london/sample
+```
+
+## Endpoints
+
+| Method | Path | Access | Purpose |
+|---|---|---|---|
+| GET | `/api/v1/london/sample` | free | Fixed sample for E20 1EJ |
+| GET | `/health` | free | Service and dataset status |
+| GET | `/.well-known/agent.json` | free | Agent card: capabilities, input/output, pricing, payment terms (alias: `/.well-known/agent-card.json`) |
+| GET | `/llms.txt` | free | LLM-readable service description |
+| GET | `/openapi.json`, `/docs` | free | OpenAPI specification and Swagger UI |
+| GET | `/api/v1/london/score?postcode=E20 1EJ` | **paid (x402)** | Investment & ESG risk score |
+| POST | `/api/v1/london/batch` | **$1.00 USDC via x402; RapidAPI plan billing** | Score 1-500 portfolio postcodes in one request |
+
+See the [London Borough / Outward-Code Rankings](LONDON_BOROUGH_RANKINGS.md) for data-backed top and bottom outward-code comparisons. The report ranks outward postal codes, not official borough boundaries.
+
+### Portfolio batch scoring
+
+Send 1-500 postcodes in one request. Valid entries return the same score object as the single-postcode endpoint; invalid and missing entries return an `input` and `error` object without failing the other items. Summary statistics cover successfully scored postcodes.
+
+```bash
+curl -X POST 'https://london-realestate-api.onrender.com/api/v1/london/batch' \
+  -H 'Content-Type: application/json' \
+  -d '{"postcodes":["E20 1EJ","SW1A 1AA","INVALID"]}'
+```
+
+The x402 price is **$1.00 USDC per batch**; single postcode scoring remains **$0.05 USDC per successful call**. For RapidAPI subscription billing, configure `RAPIDAPI_PROXY_SECRET` in Render and configure RapidAPI to send the same value as `X-RapidAPI-Proxy-Secret`. Only matching requests to paid score routes bypass x402. Keep the secret private.
+
+For AI clients, install the optional [MCP server](mcp_server.py) dependencies with `pip install -r requirements-mcp.txt`; Render does not install these packages.
+
+### Response (abridged)
+
+```json
+{
+  "query": { "postcode": "E20 1EJ", "outward_code": "E20", "match_level": "postcode", "lat": 51.54, "long": -0.01 },
+  "market_metrics": { "price_per_sqm_mean_3y_gbp": 0, "price_per_sqm_median_3y_gbp": 0, "cagr_5y_pct": 0, "transactions_3y": 0 },
+  "esg_and_risk": { "epc_current_efficiency_mean": 0, "pm25_ug_m3": 0, "crime_total": 0, "ptal": 0, "imd": 0 },
+  "investment_score": { "total_score": 71.5, "grade": "B", "london_percentile": 82.3, "sub_scores": {}, "data_coverage": 1.0 },
+  "metadata": { "data_sources": [], "attribution": "...", "methodology": {}, "disclaimer": "..." }
+}
+```
+
+`match_level`:
+
+| Value | Meaning |
+|---|---|
+| `postcode` | Unit postcode with at least `MIN_TX_FOR_POSTCODE` (default 3) transactions in the recent window |
+| `postcode_with_outward_fallback` | Unit postcode found but thinly traded: market metrics from the outward code, location/ESG metrics from the postcode; thin postcode sample included in `postcode_level_raw` |
+| `outward_fallback` | Unit postcode not in the dataset: outward-code metrics |
+| `outward` | Outward code queried (e.g. `E20`) |
+
+## Scoring methodology
+
+Every metric is percentile-ranked against all London unit postcodes, then weight-averaged.
+
+| Sub-score | Weight | Components |
+|---|---|---|
+| Price Stability & Growth | 30% | 5-year CAGR 60% (higher is better), price dispersion IQR/median 40% (lower is better) |
+| Public Transport Accessibility | 20% | PTAL (higher is better) |
+| Crime & Deprivation Risk | 20% | total crime 60%, burglary 20% (lower is better), IMD 20% (direction auto-detected) |
+| Air Quality | 15% | PM2.5 (lower is better) |
+| Energy Efficiency | 15% | current EPC efficiency 80%, share of potential rating A/B 20% (higher is better) |
+
+Missing components are excluded and weights re-normalised (`data_coverage`). Grades: A >= 80, B >= 65,
+C >= 50, D >= 35, E < 35. IMD direction can be forced with `IMD_HIGHER_IS_BETTER=true|false`.
+
+## x402 payments
+
+The middleware is the official `x402` Python SDK and is attached **only to the routes of `score_router`**.
+
+1. An unpaid request receives **HTTP 402** with the payment requirements (base64 JSON in the
+   `PAYMENT-REQUIRED` header; browsers get an HTML paywall).
+2. The client signs a USDC transfer authorisation (EIP-3009) and retries with the `PAYMENT-SIGNATURE` header.
+3. The server asks the facilitator to **verify** the payment, runs the handler, and only for a 2xx
+   response asks the facilitator to **settle** it on-chain. The settlement receipt is returned in the
+   `PAYMENT-RESPONSE` header. Errors (404, 422, 5xx) are never charged.
+
+| Variable | Default | Description |
+|---|---|---|
+| `ENABLE_X402` | `false` | Turn payments on |
+| `X402_PAY_TO` | (required when enabled) | EVM wallet that receives USDC |
+| `X402_NETWORK` | `base` | `base-sepolia` (testnet) or `base` (mainnet); CAIP-2 ids also accepted |
+| `X402_PRICE_ATOMIC` | `50000` | Price in USDC atomic units (6 decimals): `50000` = $0.05 |
+| `X402_FACILITATOR_URL` | `https://x402.org/facilitator` | Facilitator endpoint |
+| `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET` | - | If set, the Coinbase CDP facilitator is used (requires `pip install cdp-sdk`) |
+| `X402_MAX_TIMEOUT_SECONDS` | `60` | Validity window of a payment authorisation |
+| `PUBLIC_BASE_URL` | Render's `RENDER_EXTERNAL_URL` | Public URL used in discovery documents |
+| `RAPIDAPI_PROXY_SECRET` | - | Optional shared secret for RapidAPI proxy requests; configure as a Render dashboard secret (`sync: false`) |
+
+**Testnet vs mainnet.** The default `x402.org` facilitator is intended for Base Sepolia. For Base mainnet,
+set `X402_NETWORK=base`, create a Coinbase Developer Platform API key, set `CDP_API_KEY_ID` /
+`CDP_API_KEY_SECRET`, and add `cdp-sdk` to `requirements.txt` (or point `X402_FACILITATOR_URL` at another
+facilitator that supports Base mainnet). At start-up the server queries the facilitator's `/supported`
+endpoint and refuses to start if the configured network is not supported, so a misconfiguration
+cannot silently accept unpaid traffic.
+
+## Local run (Windows PowerShell)
+
+```powershell
+cd C:\Users\User\Desktop\london-realestate-api
+py -3 -m venv .venv
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+
+# free mode
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
+
+# paid mode on testnet
+$env:ENABLE_X402 = "true"
+$env:X402_PAY_TO = "0xYourWalletAddress"
+$env:X402_NETWORK = "base-sepolia"
+$env:X402_PRICE_ATOMIC = "50000"
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+Open `http://127.0.0.1:8000/docs`, `http://127.0.0.1:8000/llms.txt` and
+`http://127.0.0.1:8000/.well-known/agent.json`.
+
+## Deploy to Render (free tier)
+
+1. Push this folder to a GitHub repository, **including** `data/london_summary.parquet`.
+   Do not commit `data/raw_official/` or virtual environments (both are git-ignored).
+2. Render Dashboard > **New > Blueprint** > select the repository. Render reads `render.yaml`.
+3. Enter `X402_PAY_TO` when prompted (leave the CDP keys empty for testnet) and apply.
+4. Check `https://<service>.onrender.com/health` and `/.well-known/agent.json`.
+
+Free instances sleep after inactivity; the first request after sleep can take 30-60 seconds.
+Measured memory use is about 210-265 MB for ~190k postcodes, within the 512 MB free instance.
+
+## Rebuilding the dataset from official UK open data
+
+`data/london_summary.parquet` is built by `scripts/build_from_official_uk_data.py` from these sources:
+
+| Metric | Source | Publisher | Licence |
+|---|---|---|---|
+| Prices, transaction counts, tenure, property type | Price Paid Data 2019-2026 (category A, Greater London) | HM Land Registry | OGL v3.0 |
+| Floor area (for £/m²), EPC efficiency, potential rating | Energy Performance of Buildings Data, domestic certificates | MHCLG | OGL v3.0 (non-address fields) |
+| Coordinates, outward code, LSOA | ONS Postcode Directory (November 2026) | ONS | OGL v3.0, with OS / Royal Mail attribution |
+| Deprivation (`imd`, rank, 1 = most deprived) | English Indices of Deprivation 2025, File 7 | MHCLG | OGL v3.0 |
+| PM2.5 | Pollution Climate Mapping 2024 background annual mean, 1 km grid | DEFRA (UK-AIR) | OGL v3.0 |
+| Crime, burglary (annualised per LSOA) | Street-level crime, latest 36 months | Metropolitan Police / City of London Police via data.police.uk | OGL v3.0 |
+| PTAL | PTAL 2015, 100 m grid (latest bulk release) | TfL via London Datastore | OGL v2.0 |
+
+Floor area is linked to each sale by matching the Land Registry SAON/PAON against EPC addresses
+within the postcode (closest certificate lodged before the sale); unmatched sales fall back to the
+postcode x property-type median floor area. Match rates are recorded in `build_info`.
+
+```powershell
+py -3.12 -m venv .venv-build
+.\.venv-build\Scripts\pip install -r requirements-build.txt
+# EPC bulk data needs a free GOV.UK One Login account: download the domestic certificates CSV from
+# https://get-energy-performance-data.communities.gov.uk and put the zip/CSV files in data\raw_official\epc\
+.\.venv-build\Scripts\python scripts\build_from_official_uk_data.py
+.\.venv-build\Scripts\python scripts\generate_rankings.py
+```
+
+Every other source is downloaded automatically into `data/raw_official/`; reruns reuse existing files
+(`--refresh` re-downloads). Build provenance (`build_info`: windows, row counts, linkage rates, sources,
+licences) is embedded in the Parquet schema metadata and returned by `GET /health`.
+
+## Licensing and attribution
+
+This API's data is derived exclusively from official UK government open data, used under the
+[Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)
+(TfL PTAL 2015 is published under the
+[Open Government Licence v2.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/2/)).
+
+- Contains HM Land Registry data © Crown copyright and database right 2026. This data is licensed under the Open Government Licence v3.0.
+- Contains public sector information licensed under the Open Government Licence v3.0.
+- Contains OS data © Crown copyright and database right 2026.
+- Contains Royal Mail data © Royal Mail copyright and database right 2026.
+- Contains National Statistics data © Crown copyright and database right 2026.
+- PTAL data © Transport for London, licensed under the Open Government Licence v2.0.
+- EPC data: non-address fields are OGL v3.0; address fields carry Royal Mail / Ordnance Survey rights and
+  are used only for record linkage. The API publishes postcode-level aggregates only.
+- Responses are statistical indicators, not investment advice.
+
+
+## Optional MCP server
+
+Install the local MCP client dependencies separately from the Render API runtime:
+
+```bash
+pip install -r requirements-mcp.txt
+```
+

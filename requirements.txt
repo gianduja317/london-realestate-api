@@ -1,0 +1,15 @@
+# London Real Estate & ESG Risk Scoring API
+# Web server
+fastapi>=0.162,<1.0
+uvicorn>=0.29
+
+# Data (no pandas needed)
+pyarrow>=15.0
+numpy>=1.26
+
+# x402 payments (official SDK, protocol v2): FastAPI middleware + EVM "exact" scheme + async facilitator client
+x402[fastapi,evm,httpx]>=2.29,<3
+jsonschema>=4.0   # enables x402 Bazaar discovery metadata
+
+# Base mainnet facilitator (set CDP_API_KEY_ID / CDP_API_KEY_SECRET in Render)
+cdp-sdk>=1.53

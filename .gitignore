@@ -1,0 +1,12 @@
+# Raw official source downloads (large; rebuilt by scripts/build_from_official_uk_data.py)
+data/raw_official/
+# Local environments and caches
+.venv/
+.venv-build/
+__pycache__/
+*.pyc
+.pytest_cache/
+# Never commit source data dumps
+*.RData
+*.rda
+*.rds
