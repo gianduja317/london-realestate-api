@@ -59,8 +59,10 @@ the same app, while API clients (no `text/html` in `Accept`) still get the JSON 
   3. *Questions for the estate agent:* 6-10 questions chosen by rules (price position, floor area, lease,
      EPC, new-build share, market trend, evidence, crime), the planned minimum EPC C for rented homes from
      1 October 2030 (£10,000 cost cap, subject to Parliament), method and limits.
-- **Area Explorer (free):** the 249 outward codes with at least 20 recent priced sales. You can filter by max
-  £/m², min PTAL, min EPC, max crime and min CAGR, sort any column, and download the result as CSV.
+- **Area Explorer (free):** the 249 outward codes with at least 20 recent priced sales. You set a budget and
+  a Low / Medium / High priority for transport, safety, energy efficiency, air quality, price trend and a
+  lower price; areas are ranked by a Match score for those priorities. You can sort any column and download
+  the list on screen as CSV. See "Find an area: your priorities" below.
 
 The paid figures (property-type quartiles, nearby benchmark, asking-price position, trend, alternatives and
 questions) are computed only when the PDF is generated. They are never sent to the page, hidden or blurred.
@@ -115,13 +117,35 @@ may be higher. If the snapshot file is missing the app still starts and every ch
 average. The Buy result also shows a rough gross yield: the borough 2-bed average rent
 against the area's median price for a 70 m² home, before costs and tax.
 
-"Find an area" has the same Buy | Rent switch (one choice for both tabs). Buy is unchanged (outward
-codes). Rent compares the 32 boroughs that have an ONS figure: average rent for the chosen size (1 to 4+
-bedrooms), a rent budget with a `pcm | pw` switch, and transport, safety and energy chips. Boroughs over
-budget stay visible with a badge (within budget / up to 10% over / over) and are listed after those within
-it. Transport (PTAL), recorded crime and EPC are simple means over each borough's postcodes in the summary
-data, computed once per start-up from arrays already in memory. The City of London is left out with a note
-because ONS publishes no average rent for it.
+"Find an area" has the same Buy | Rent switch (one choice for both tabs). Buy lists outward codes. Rent
+compares the 32 boroughs that have an ONS figure: average rent for the chosen size (1 to 4+ bedrooms), a
+rent budget with a `pcm | pw` switch, and the same importance chips as Buy. Boroughs over budget stay
+visible with a badge (within budget / up to 10% over / over) and are listed after those within it.
+Transport (PTAL), recorded crime, EPC and PM2.5 are simple means over each borough's postcodes in the
+summary data, computed once per start-up from arrays already in memory. The City of London is left out
+with a note because ONS publishes no average rent for it.
+
+#### Find an area: your priorities
+
+The form does not ask for minimum levels. For each factor a visitor sets a priority of Low, Medium or High,
+and the list is ranked by a **Match** score. Every factor starts on Low, which means it is not counted:
+
+- Each factor is turned into a standing from 0 (the worst of the listed areas) to 100 (the best): more
+  public transport, less recorded crime, a higher EPC score, less PM2.5, a faster 5-year price rise (Buy
+  only) and a lower price per m² (Buy) or a lower average rent for the chosen size (Rent).
+- Match is the average standing of the factors set to Medium or High, with High counted twice. A counted
+  factor where an area is in the bottom third is named under its score ("weaker on safety").
+- Match never removes an area. In Buy the budget is the only cut: areas whose typical price for the chosen
+  home size is above it are left out. In Rent nothing is left out; boroughs within budget come first.
+- With everything on Low, Buy lists the areas closest to the budget first, so a larger budget shows what it
+  newly reaches (no budget: highest overall score first). Rent lists the lowest rent first.
+- The quick-start buttons set a ready-made mix (for example Best value = lower price High, transport
+  Medium).
+
+The ranking runs in the browser on the rows `/web/explore` and `/web/explore-boroughs` already return, and
+the Download CSV button writes the rows on screen in the same order (with a `match` column when a priority
+is set). The `/web/explore.csv` and `/web/explore-boroughs.csv` routes still exist with their `min_` /
+`max_` parameters for direct use.
 
 Refresh the rent data monthly (needs `requirements-build.txt`; ONSPD must already be in `data/raw_official/`):
 

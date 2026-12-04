@@ -35,11 +35,11 @@ def test_app_route_offers_free_beta_offer_pack(client):
     assert "{{" not in r.text and "Contains National Statistics data" in r.text
     assert ">London Property Intelligence</h1>" in r.text and "/static/hero-london.jpg" in r.text
     assert "postcode areas (e.g. E15, SW11) with 20+ sales since 2024" in r.text
-    # explorer filters are plain-English chips; their names match the /web/explore.csv parameters
+    # the explorer asks for a budget and how much each factor matters (plain-English chips)
     assert 'data-preset="commute"' in r.text
     assert 'id="r-summary"' in r.text and "Good news" in r.text and "Worth checking" in r.text
     assert "Composite score" not in r.text and "London pct" not in r.text
-    for name in ("max_price", "min_ptal", "min_epc", "max_crime", "min_cagr"):
+    for name in ("max_price", "w_transport", "w_safety", "w_energy", "w_air", "w_trend", "w_price"):
         assert f'name="{name}"' in r.text, name
     assert "Min PTAL" not in r.text and "Min 5Y CAGR" not in r.text
     assert "Waking up server" in r.text and 'const CHECKOUT_URL = "";' in r.text
@@ -91,8 +91,37 @@ def test_explore_all_rows_free(client):
     assert d["total_matching"] == len(d["rows"]) == 249
     assert all(row["transactions_3y"] >= 20 for row in d["rows"])
     assert set(d["rows"][0]) == {"outward_code", "median_price_per_sqm", "ptal", "cagr_5y_pct",
-                                 "epc_efficiency", "crime_per_year", "composite_score", "transactions_3y",
+                                 "epc_efficiency", "crime_per_year", "pm25", "composite_score", "transactions_3y",
                                  "lat", "long"}                       # lat / long: centre of the area, for the map
+
+
+def test_find_an_area_ranks_by_priorities_not_thresholds(client):
+    """Both forms ask for a Low / Medium / High priority per factor; only the buyer's budget rules an area out."""
+    page = client.get("/app").text
+    buy = page.split('id="filter-form"')[1].split("</form>")[0]
+    rent = page.split('id="rent-filter-form"')[1].split("</form>")[0]
+    for form, factors in ((buy, ("transport", "safety", "energy", "air", "trend", "price")),
+                          (rent, ("transport", "safety", "energy", "air", "price"))):
+        for f in factors:
+            assert form.count(f'name="w_{f}"') == 3, f               # Low (not counted, the default) / Medium / High
+            assert f'name="w_{f}" value="0" class="chip-input sr-only" checked' in form, f
+        assert form.count('name="w_') == 3 * len(factors)
+        assert "Your priorities" in form and "anything left on Low is not counted" in form
+        for value, label in enumerate(("Low", "Medium", "High")):
+            assert form.count(f'value="{value}" class="chip-input sr-only"{" checked" if value == 0 else ""}>'
+                              f'<span class="chip">{label}</span>') == len(factors), label
+    for old in ("min_ptal", "min_epc", "max_crime", "min_cagr", "Fair or better", ">Any<", "Not important"):
+        assert old not in page, old                                   # the old threshold chips are gone
+    assert 'name="max_price"' in buy                                  # the budget is still a ceiling
+    assert 'id="th-match"' in page and 'id="th-rmatch"' in page
+    # the rows carry every figure the ranking uses, and the notes for the CSV the page builds itself
+    d = client.get("/web/explore").json()
+    air = [r["pm25"] for r in d["rows"] if r["pm25"] is not None]
+    assert len(air) >= 240 and all(5 < v < 20 for v in air)
+    assert any("Open Government Licence" in n for n in d["csv_notes"])
+    b = client.get("/web/explore-boroughs").json()
+    assert all(5 < r["pm25"] < 20 for r in b["rows"])
+    assert any("Office for National Statistics" in n for n in b["csv_notes"])
 
 
 def test_explore_csv(client):

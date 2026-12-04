@@ -552,14 +552,14 @@ def gross_yield(store, outward: str, rs: Optional[RentStore] = None) -> Optional
 # Borough explorer ("Find an area" in Rent mode)
 # ---------------------------------------------------------------------------
 BOROUGH_METRICS = {"ptal": ("ptal_mean", 2), "crime_per_year": ("crime_total_mean", 0),
-                   "epc_efficiency": ("epc_current_eff_mean", 1)}
+                   "epc_efficiency": ("epc_current_eff_mean", 1), "pm25": ("pm25_mean", 2)}
 _borough_cache: Dict[str, Any] = {"key": None, "rows": [], "excluded": []}
 
 
 def borough_rows(store, rs: Optional[RentStore] = None) -> tuple:
     """(rows, excluded): one row per borough that has an ONS rent, plus the boroughs left out.
 
-    Transport, crime and EPC are simple (unweighted) means over the borough's unit postcodes in the
+    Transport, crime, EPC and PM2.5 are simple (unweighted) means over the borough's unit postcodes in the
     summary data, i.e. postcodes with at least one recorded sale. Weighting by sales would tilt each
     borough towards its new-build areas. Computed once per data load from arrays already in memory.
     """
@@ -611,6 +611,14 @@ def borough_rows(store, rs: Optional[RentStore] = None) -> tuple:
 BOROUGH_COLUMNS = (["borough_code", "borough_name"] + [f"rent_{k}" for k in BENCH_KEYS]
                    + [f"rent_change_pct_{k}" for k in BENCH_KEYS] + list(BOROUGH_METRICS) + ["n_postcodes"])
 BOROUGH_SORT_KEYS = set(BOROUGH_COLUMNS) - {"borough_code"}
+
+
+def borough_notes(attribution: str, rs: Optional[RentStore] = None) -> List[str]:
+    """Lines printed under a CSV of the borough list (the page builds its own CSV from the rows it shows)."""
+    meta = (rs or rents).meta
+    return [f"Rents: {meta.get('source')}, {meta.get('period')}, {meta.get('statistic')} (GBP per month).",
+            "Transport (PTAL), recorded crime, EPC and PM2.5: mean of the borough's postcodes.",
+            DISCLAIMER, f"{meta.get('attribution')} {attribution}"]
 
 
 def filter_borough_rows(rows: List[dict], min_ptal=None, max_crime=None, min_epc=None,

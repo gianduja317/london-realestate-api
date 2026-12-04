@@ -403,7 +403,7 @@ def test_buy_lookup_has_rough_gross_yield(client):
 # ---- "Find an area" in Rent mode: borough explorer -------------------------------
 BOROUGH_KEYS = {"borough_code", "borough_name", "rent_1", "rent_2", "rent_3", "rent_4plus",
                 "rent_change_pct_1", "rent_change_pct_2", "rent_change_pct_3", "rent_change_pct_4plus",
-                "ptal", "crime_per_year", "epc_efficiency", "n_postcodes"}
+                "ptal", "crime_per_year", "epc_efficiency", "pm25", "n_postcodes"}
 
 
 def test_borough_explorer_rows(client):

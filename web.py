@@ -257,6 +257,7 @@ def explorer_rows() -> List[dict]:
             "cagr_5y_pct": _num(rec.get("cagr_5y_pct"), 2),
             "epc_efficiency": _num(rec.get("epc_current_eff_mean"), 1),
             "crime_per_year": _num(rec.get("crime_total_mean"), 0),
+            "pm25": _num(rec.get("pm25_mean"), 2),   # DEFRA background annual mean, micrograms per m3
             "composite_score": sc.get("total_score"),
             "transactions_3y": int(rec.get("n_tx_3y") or 0),
             "lat": _num(rec.get("lat"), 4),          # centre of the area, for the map
@@ -267,8 +268,14 @@ def explorer_rows() -> List[dict]:
     return rows
 
 
-SORT_KEYS = {"outward_code", "median_price_per_sqm", "ptal", "cagr_5y_pct", "epc_efficiency",
-             "crime_per_year", "composite_score", "transactions_3y"}
+EXPLORER_COLUMNS = ["outward_code", "median_price_per_sqm", "ptal", "cagr_5y_pct", "epc_efficiency",
+                    "crime_per_year", "pm25", "composite_score", "transactions_3y"]
+SORT_KEYS = set(EXPLORER_COLUMNS)
+
+
+def explorer_notes() -> List[str]:
+    """Lines printed under a CSV of the area list (the page builds its own CSV from the rows it shows)."""
+    return [WEB_DISCLAIMER, deps.attribution]
 
 
 def filter_rows(rows: List[dict], max_price, min_ptal, min_epc, max_crime, min_cagr, sort, order) -> List[dict]:
@@ -397,6 +404,7 @@ def web_explore(request: Request):
         "rows": rows,
         "min_transactions_3y": EXPLORER_MIN_TX,
         "windows": (deps.store.build_info or {}).get("window_recent_3y"),
+        "csv_notes": explorer_notes(),
     }
 
 
@@ -411,12 +419,10 @@ def web_explore_csv(
     _require_loaded()
     rows = filter_rows(explorer_rows(), max_price, min_ptal, min_epc, max_crime, min_cagr, sort, order)
     buf = io.StringIO()
-    cols = ["outward_code", "median_price_per_sqm", "ptal", "cagr_5y_pct", "epc_efficiency",
-            "crime_per_year", "composite_score", "transactions_3y"]
-    w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
+    w = csv.DictWriter(buf, fieldnames=EXPLORER_COLUMNS, extrasaction="ignore")
     w.writeheader()
     w.writerows(rows)
-    buf.write(f"\n# {WEB_DISCLAIMER}\n# {deps.attribution}\n")
+    buf.write("\n" + "".join(f"# {line}\n" for line in explorer_notes()))
     return Response(buf.getvalue().encode("utf-8-sig"), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="london_outward_codes_2026.csv"'})
 
@@ -487,6 +493,7 @@ def web_explore_boroughs(request: Request):
         "period_label": rent_check.rents.period_label(),
         "statistic": meta.get("statistic"),
         "source": meta.get("source"),
+        "csv_notes": rent_check.borough_notes(deps.attribution),
     }
 
 
@@ -500,14 +507,11 @@ def web_explore_boroughs_csv(
     _require_rent_loaded()
     rows = rent_check.filter_borough_rows(rent_check.borough_rows(deps.store)[0], min_ptal, max_crime, min_epc,
                                           sort, order)
-    meta = rent_check.rents.meta
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=rent_check.BOROUGH_COLUMNS)
     w.writeheader()
     w.writerows(rows)
-    buf.write(f"\n# Rents: {meta.get('source')}, {meta.get('period')}, {meta.get('statistic')} (GBP per month)."
-              f"\n# Transport (PTAL), recorded crime and EPC: mean of the borough's postcodes."
-              f"\n# {rent_check.DISCLAIMER}\n# {meta.get('attribution')} {deps.attribution}\n")
+    buf.write("\n" + "".join(f"# {line}\n" for line in rent_check.borough_notes(deps.attribution)))
     return Response(buf.getvalue().encode("utf-8-sig"), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="london_borough_rents.csv"'})
 
