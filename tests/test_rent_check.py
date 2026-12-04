@@ -10,6 +10,22 @@ ROOT = Path(__file__).resolve().parents[1]
 BYPASS = {"X-RapidAPI-Proxy-Secret": RAPIDAPI_SECRET}
 API = "/api/v1/rent-check"
 E15 = {"postcode": "E15 1AZ", "rent": 1900, "rent_period": "pcm", "bedroom_type": "2"}
+# E20 has no local 3-bed, room or studio figure, so these fall back to the Newham borough average
+E20 = {"postcode": "E20", "rent": 2300, "rent_period": "pcm", "bedroom_type": "3"}
+LOCAL_PERIOD = "Apr 2025 – Mar 2026, ONS recorded rents"
+
+
+def snapshot():
+    """The outward-code rent rows as published, keyed by (outward code, rent type)."""
+    rows = csv.DictReader((ROOT / "data" / "london_rent_snapshot_outward.csv").open(encoding="utf-8"))
+    return {(r["outward_code"], r["bedrooms"]): r for r in rows}
+
+
+def borough_mean(name, bedrooms):
+    for r in csv.DictReader((ROOT / "data" / "london_rents.csv").open(encoding="utf-8")):
+        if r["borough_name"] == name and r["bedrooms"] == bedrooms:
+            return int(float(r["mean_rent_gbp"]))
+    raise KeyError((name, bedrooms))
 
 
 def post(client, body, path="/web/rent-check", **kw):
@@ -45,6 +61,9 @@ def test_health_reports_rent_data(client):
     assert h["loaded"] is True and h["error"] is None
     assert h["boroughs_with_rent"] >= 30 and h["postcodes_mapped"] > 150_000
     assert "Price Index of Private Rents" in h["source"]
+    local = h["local_rents"]
+    assert local["error"] is None and local["outward_codes"] > 200 and local["cells"] > 900
+    assert local["period"] == "Apr 2025 – Mar 2026" and "Private rental market in London" in local["source"]
 
 
 # ---- calculation -------------------------------------------------------------
@@ -55,8 +74,9 @@ def test_rent_check_like_for_like(client):
     assert d["postcode"] == "E15 1AZ" and d["borough"]["name"] == "Newham" and d["borough"]["match"] == "postcode"
     b = d["benchmark"]
     assert b["available"] is True and b["like_for_like"] is True and b["basis_bedrooms"] == "2"
-    assert b["difference_gbp"] == 1900 - b["mean_rent_gbp"]
-    assert b["difference_pct"] == pytest.approx(100 * b["difference_gbp"] / b["mean_rent_gbp"], abs=0.06)
+    assert b["level"] == "outward" and b["area_label"] == "E15"        # local figures come first
+    assert b["difference_gbp"] == 1900 - b["reference_rent_gbp"]
+    assert b["difference_pct"] == pytest.approx(100 * b["difference_gbp"] / b["reference_rent_gbp"], abs=0.06)
     assert b["verdict"] in ("below", "around", "above", "well_above") and b["verdict_label"]
     assert set(b["borough_rents"]) == {"any", "1", "2", "3", "4plus"}
     assert d["context"]["ptal"] is not None and d["context"]["london_scores"]["safety"] is not None
@@ -67,15 +87,16 @@ def test_rent_check_like_for_like(client):
 @pytest.mark.parametrize("rent,verdict", [(0.80, "below"), (1.00, "around"), (1.09, "around"),
                                           (1.20, "above"), (1.40, "well_above")])
 def test_verdict_bands(client, rent, verdict):
-    mean = post(client, E15).json()["benchmark"]["mean_rent_gbp"]
-    d = post(client, {**E15, "rent": round(mean * rent)}).json()
-    assert d["benchmark"]["verdict"] == verdict
+    """Borough fallback: +/-10% bands around the borough average."""
+    mean = post(client, E20).json()["benchmark"]["mean_rent_gbp"]
+    b = post(client, {**E20, "rent": round(mean * rent)}).json()["benchmark"]
+    assert b["method"] == "borough_mean" and b["verdict"] == verdict and "borough average" in b["verdict_label"]
 
 
 def test_weekly_rent_is_converted(client):
     d = post(client, {**E15, "rent": 450, "rent_period": "pw"}).json()
     assert d["input"]["monthly_rent_gbp"] == 1950 and d["input"]["rent_period"] == "pw"
-    assert d["benchmark"]["difference_gbp"] == 1950 - d["benchmark"]["mean_rent_gbp"]
+    assert d["benchmark"]["difference_gbp"] == 1950 - d["benchmark"]["reference_rent_gbp"]
     # the same number typed as monthly is flagged as a probable weekly figure
     w = post(client, {**E15, "rent": 450}).json()["warnings"]
     assert any("'pw'" in x for x in w)
@@ -92,9 +113,11 @@ def test_cheaper_boroughs_are_nearby_and_cheaper(client):
     d = post(client, {"postcode": "N1 9GU", "rent": 2800, "bedroom_type": "2"}).json()
     near = d["cheaper_boroughs"]
     assert near["saving_basis"] == "borough_average" and 1 <= len(near["boroughs"]) <= 3
+    home = d["benchmark"]["borough_rents"]["2"]          # borough against borough, never against local figures
+    assert home == borough_mean("Islington", "2")
     for r in near["boroughs"]:
-        assert r["distance_km"] <= 10 and r["mean_rent_gbp"] < d["benchmark"]["mean_rent_gbp"]
-        assert r["saving_per_month_gbp"] == d["benchmark"]["mean_rent_gbp"] - r["mean_rent_gbp"]
+        assert r["distance_km"] <= 10 and r["mean_rent_gbp"] < home
+        assert r["saving_per_month_gbp"] == home - r["mean_rent_gbp"]
     savings = [r["saving_per_month_gbp"] for r in near["boroughs"]]
     assert savings == sorted(savings, reverse=True)
 
@@ -117,13 +140,17 @@ def test_city_of_london_has_no_benchmark_but_still_answers(client):
 
 @pytest.mark.parametrize("kind", ["room", "studio"])
 def test_room_and_studio_have_reference_only(client, kind):
-    d = post(client, {**E15, "rent": 900, "bedroom_type": kind}).json()
+    """No local row for a room or studio: no verdict, the borough 1-bed average for reference."""
+    assert snapshot()[("E20", kind)]["low_sample"] == "1"
+    d = post(client, {**E20, "rent": 900, "bedroom_type": kind}).json()
     b = d["benchmark"]
     assert b["available"] is False and b["like_for_like"] is False and b["verdict"] is None
-    assert b["basis_bedrooms"] == "1" and b["mean_rent_gbp"] > 0 and "1-bed average" in b["reason"]
+    assert b["level"] == "borough" and b["method"] is None
+    assert b["basis_bedrooms"] == "1" and b["mean_rent_gbp"] == borough_mean("Newham", "1")
+    assert "1-bed average" in b["reason"]
     assert d["checklist"] and d["context"]
     assert not any("'pw'" in w for w in d["warnings"])      # a £900 room is not mistaken for a weekly rent
-    low = post(client, {**E15, "rent": 220, "bedroom_type": kind}).json()
+    low = post(client, {**E20, "rent": 220, "bedroom_type": kind}).json()
     assert any("'pw'" in w for w in low["warnings"])
 
 
@@ -140,6 +167,158 @@ def test_rent_check_errors(client):
     assert post(client, {**E15, "rent": 20}).status_code == 422                 # £20 a month
     assert post(client, {**E15, "bedroom_type": "5"}).status_code == 422
     assert post(client, {**E15, "rent_period": "yearly"}).status_code == 422
+
+
+# ---- outward-code figures first, borough average as the fallback ----------------------
+def test_snapshot_csv_is_aggregates_only():
+    rows = list(csv.DictReader((ROOT / "data" / "london_rent_snapshot_outward.csv").open(encoding="utf-8")))
+    assert list(rows[0]) == ["outward_code", "bedrooms", "sample_count", "median_rent_pcm", "mean_rent_pcm",
+                             "p25_rent_pcm", "p75_rent_pcm", "period", "low_sample"]   # no addresses, no listings
+    by_code = {}
+    for r in rows:
+        by_code.setdefault(r["outward_code"], set()).add(r["bedrooms"])
+        if r["low_sample"] == "1":
+            assert r["median_rent_pcm"] == ""
+        else:
+            assert 200 <= int(r["median_rent_pcm"]) <= 30000 and int(r["sample_count"]) >= 10
+        if r["p25_rent_pcm"]:
+            assert int(r["p25_rent_pcm"]) <= int(r["median_rent_pcm"]) <= int(r["p75_rent_pcm"])
+    assert all(v == {"room", "studio", "1", "2", "3", "4plus"} for v in by_code.values())
+
+
+def test_outward_lookup_uses_the_published_quartiles(client):
+    """E3 1-bed: exact outward row, verdict from the 25th to 75th percentile range, figures unadjusted."""
+    row = snapshot()[("E3", "1")]
+    p25, median, p75 = int(row["p25_rent_pcm"]), int(row["median_rent_pcm"]), int(row["p75_rent_pcm"])
+    body = {"postcode": "E3 2AA", "rent": median, "bedroom_type": "1"}
+    d = post(client, body).json()
+    b = d["benchmark"]
+    assert d["borough"]["name"] == "Tower Hamlets"
+    assert b["available"] is True and b["like_for_like"] is True and b["basis_bedrooms"] == "1"
+    assert b["level"] == "outward" and b["method"] == "quartile_range" and b["area_label"] == "E3"
+    assert (b["p25_rent_gbp"], b["median_rent_gbp"], b["p75_rent_gbp"]) == (p25, median, p75)
+    assert b["reference_rent_gbp"] == median and b["mean_rent_gbp"] == int(row["mean_rent_pcm"])
+    assert b["sample_count"] == int(row["sample_count"]) and b["small_sample"] is False
+    assert b["verdict"] == "around" and b["verdict_label"] == "Within the typical local range"
+    assert b["difference_gbp"] == 0 and b["outside_range_gbp"] == 0
+    assert b["period_label"] == LOCAL_PERIOD and b["period"] == "2025-04 to 2026-03"
+    assert b["annual_change_pct"] is None                       # borough index growth is not applied to local rents
+    assert any("Asking rents on property portals today may be higher" in n for n in b["notes"])
+    assert not any("Small local sample" in n for n in b["notes"])
+    assert set(b["local_rents"]) == {"room", "studio", "1", "2", "3", "4plus"} and b["local_rents"]["room"] is None
+    assert b["local_rents"]["2"]["median"] == int(snapshot()[("E3", "2")]["median_rent_pcm"])
+    assert b["borough_rents"]["1"] == borough_mean("Tower Hamlets", "1")         # still shown, separately
+    assert "Private rental market in London" in d["source"]["source"]
+    assert "Price Index of Private Rents" in d["borough_source"]["source"]
+    assert d["source"]["licence"] == d["borough_source"]["licence"] == "Open Government Licence v3.0"
+
+
+def test_quartile_verdicts(client):
+    row = snapshot()[("E3", "1")]
+    p25, p75 = int(row["p25_rent_pcm"]), int(row["p75_rent_pcm"])
+    cases = [(p25 - 100, "below", "Below the typical local range", -100),
+             (p25, "around", "Within the typical local range", 0),          # the ends of the range count as inside
+             (p75, "around", "Within the typical local range", 0),
+             (p75 + 50, "above", "Above the typical local range", 50),
+             (p75 * 2, "above", "Above the typical local range", p75)]      # no "well above" band for a range
+    for rent, verdict, label, outside in cases:
+        b = post(client, {"postcode": "E3", "rent": rent, "bedroom_type": "1"}).json()["benchmark"]
+        assert (b["verdict"], b["verdict_label"], b["outside_range_gbp"]) == (verdict, label, outside), rent
+    weekly = post(client, {"postcode": "E3", "rent": p75 * 12 / 52, "rent_period": "pw", "bedroom_type": "1"}).json()
+    assert weekly["input"]["monthly_rent_gbp"] == p75 and weekly["benchmark"]["verdict"] == "around"
+
+
+def test_room_with_a_local_figure_gets_a_verdict(client):
+    """E14 room: ONS publishes a local room figure, so a room is compared like for like."""
+    row = snapshot()[("E14", "room")]
+    assert row["low_sample"] == "0" and row["p25_rent_pcm"]
+    d = post(client, {"postcode": "E14", "rent": int(row["median_rent_pcm"]), "bedroom_type": "room"}).json()
+    b = d["benchmark"]
+    assert b["available"] is True and b["like_for_like"] is True and b["basis_bedrooms"] == "room"
+    assert b["level"] == "outward" and b["method"] == "quartile_range" and b["reason"] is None
+    assert b["median_rent_gbp"] == int(row["median_rent_pcm"]) and b["verdict"] == "around"
+    assert d["cheaper_boroughs"]["basis_bedrooms"] == "1"      # borough tables have no room figure
+    assert not any("1-bed home" in w for w in d["warnings"])
+
+
+def test_room_without_a_local_figure_falls_back_to_reference_only(client):
+    """E3 room: suppressed locally and not in the borough tables, so no verdict and an honest reason."""
+    assert snapshot()[("E3", "room")]["low_sample"] == "1"
+    d = post(client, {"postcode": "E3", "rent": 800, "bedroom_type": "room"}).json()
+    b = d["benchmark"]
+    assert b["available"] is False and b["like_for_like"] is False and b["verdict"] is None
+    assert b["level"] == "borough" and b["method"] is None and b["median_rent_gbp"] is None
+    assert b["basis_bedrooms"] == "1" and b["mean_rent_gbp"] == borough_mean("Tower Hamlets", "1")
+    assert "too few recorded room rents in E3" in b["reason"] and "1-bed average" in b["reason"]
+    assert b["local_rents"]["room"] is None and b["local_rents"]["1"] is not None
+    assert "Price Index of Private Rents" in d["source"]["source"]
+    assert d["context"] and len(d["checklist"]) >= 8
+
+
+@pytest.mark.parametrize("factor,verdict", [(0.80, "below"), (1.00, "around"), (1.09, "around"),
+                                            (1.20, "above"), (1.40, "well_above")])
+def test_median_only_row_compares_with_the_median(client, factor, verdict):
+    """E3 studio: a median but no quartiles, and a count of 10, so +/-10% bands and a small-sample note."""
+    row = snapshot()[("E3", "studio")]
+    assert row["low_sample"] == "0" and row["p25_rent_pcm"] == "" and row["sample_count"] == "10"
+    median = int(row["median_rent_pcm"])
+    b = post(client, {"postcode": "E3", "rent": round(median * factor), "bedroom_type": "studio"}).json()["benchmark"]
+    assert b["level"] == "outward" and b["method"] == "median" and b["reference_rent_gbp"] == median
+    assert b["p25_rent_gbp"] is None and b["p75_rent_gbp"] is None and b["outside_range_gbp"] is None
+    assert b["verdict"] == verdict and "local median" in b["verdict_label"]
+    assert b["small_sample"] is True and any("Small local sample" in n for n in b["notes"])
+
+
+def test_missing_outward_cell_falls_back_to_the_borough_average(client):
+    assert snapshot()[("E20", "3")]["low_sample"] == "1"
+    d = post(client, E20).json()
+    b = d["benchmark"]
+    assert b["available"] is True and b["level"] == "borough" and b["method"] == "borough_mean"
+    assert b["area_label"] == "Newham" and b["reference_rent_gbp"] == b["mean_rent_gbp"] == borough_mean("Newham", "3")
+    assert b["median_rent_gbp"] is None and b["sample_count"] is None and b["small_sample"] is False
+    assert b["difference_gbp"] == 2300 - b["mean_rent_gbp"]
+    assert any("too few recorded 3-bed rents in E20" in n for n in b["notes"])
+    assert "Price Index of Private Rents" in d["source"]["source"]
+
+
+def test_app_still_works_without_the_snapshot_file(client, tmp_path):
+    """The snapshot is optional: without it every check uses the borough average."""
+    import shutil
+
+    import main
+    import rent_check
+
+    for name in ("london_rents.csv", "london_boroughs.csv", "london_rents_meta.json",
+                 "london_postcode_borough.parquet"):
+        shutil.copy(ROOT / "data" / name, tmp_path / name)
+    rs = rent_check.RentStore()
+    rs.load(tmp_path)
+    assert rs.loaded and rs.districts == {} and "FileNotFoundError" in rs.district_error
+    d = rent_check.compute(main.store, main.normalize_postcode,
+                           {"postcode": "E3 2AA", "rent": 1900, "rent_period": "pcm", "bedroom_type": "1"}, rs)
+    b = d["benchmark"]
+    assert b["level"] == "borough" and b["method"] == "borough_mean" and b["local_rents"] is None
+    assert b["reference_rent_gbp"] == borough_mean("Tower Hamlets", "1") and b["notes"] == []
+    assert rent_check.build_pdf(d, "test")[:5] == b"%PDF-"
+
+
+@pytest.mark.parametrize("body", [
+    {"postcode": "E3 2AA", "rent": 1750, "bedroom_type": "1"},                          # quartile range
+    {"postcode": "E3", "rent": 1500, "bedroom_type": "studio"},                         # median only, two notes
+    {"postcode": "N1", "rent": 300, "bedroom_type": "room"},                            # two warnings
+    {"postcode": "E20", "rent": 450, "rent_period": "pw", "bedroom_type": "3"},         # borough fallback, weekly
+    {"postcode": "E3", "rent": 2400, "bedroom_type": "room"},                           # reference only + warning
+    {"postcode": "EC3N 1BL", "rent": 2500, "bedroom_type": "1"},                        # no benchmark at all
+])
+def test_tenant_pack_stays_on_two_pages(client, body):
+    import main
+    import rent_check
+
+    ctx = main.run_rent_check({"rent_period": "pcm", **body})
+    doc = rent_check._TenantDoc(ctx, "test attribution")
+    pdf = doc.render()
+    assert pdf[:5] == b"%PDF-" and doc.pdf.page_no() == 2
+    assert doc.page1_end < 280          # page 1 content ends above the footer rule at 284 mm
 
 
 # ---- routes: free on the web, x402 on the API ------------------------------------
@@ -263,3 +442,17 @@ def test_app_has_rent_mode_on_find_an_area(client):
                    'id="rent-explore-body"', 'data-rpreset="commute"'):
         assert marker in html, marker
     assert "{{" not in html
+
+
+def test_rent_form_defaults_to_one_bed_with_room_and_studio_below(client):
+    html = client.get("/app").text
+    form = html[html.index('id="rent-form"'):html.index('id="check-form"')]
+    assert 'name="bedroom_type" value="1" class="chip-input sr-only" checked' in form
+    assert form.count(" checked") == 1
+    order = [form.index(f'name="bedroom_type" value="{v}"') for v in ("1", "2", "3", "4plus", "room", "studio")]
+    assert order == sorted(order)
+    assert form.count('<div class="chips') == 2             # sizes on one row, Room / Studio on the row below
+    assert 'id="rr-range"' in html and 'id="rr-notes"' in html
+    assert "ONS Private rental market in London (Apr 2025 – Mar 2026)" in html
+    # inputs are 16px on phones so iOS Safari does not zoom the page (and clip its left edge) on focus
+    assert ".field { @apply mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-base" in html

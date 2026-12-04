@@ -524,14 +524,18 @@ def run_rent_check(inp: dict) -> dict:
 
 @rent_router.post(
     RENT_CHECK_PATH,
-    summary="Compare a London rent with the official ONS borough average (paid via x402 or RapidAPI)",
+    summary="Compare a London rent with official ONS local rents or the borough average (paid via x402 or RapidAPI)",
     description=(
-        "For a London postcode, a rent (per month or per week) and a home size, returns the ONS Price Index "
-        "of Private Rents borough average for that size, the difference and a verdict, area context (EPC, "
-        "recorded crime, PTAL), up to three nearby boroughs with a lower average, and a renters' rights "
-        "checklist for England. ONS publishes averages (means) for 1 to 4+ bedroom homes only: for a room, a "
-        "studio, or a borough with no published figure, `benchmark.available` is false and the rest of the "
-        "response is still returned. Requires an x402 payment when x402 is enabled; free otherwise."
+        "For a London postcode, a rent (per month or per week) and a rent type (room, studio, 1 to 4+ bed), "
+        "returns a verdict plus area context (EPC, recorded crime, PTAL), up to three nearby boroughs with a "
+        "lower average, and a renters' rights checklist for England. `benchmark.level` says what the rent was "
+        "compared with: `outward` = rents ONS recorded for that outward code over 12 months (median, and the "
+        "25th to 75th percentile range when published; `benchmark.method` is `quartile_range` or `median`), or "
+        "`borough` = the ONS Price Index of Private Rents borough average (1 to 4+ bed only) when the local "
+        "sample is too small. The two ONS series are not comparable and are never mixed or adjusted. When "
+        "neither has a like-for-like figure (for example a room with no local sample) `benchmark.available` "
+        "is false and the rest of the response is still returned. Requires an x402 payment when x402 is "
+        "enabled; free otherwise."
     ),
 )
 def rent_check_api(body: rent_check.RentCheckRequest):
@@ -618,8 +622,9 @@ def agent_card(request: Request):
         }, {
             "id": "london-rent-check",
             "name": "London rent check",
-            "description": "Compare a monthly or weekly rent with the official ONS borough average for that "
-                           "home size; returns nearby cheaper boroughs, area context and a renters' rights checklist.",
+            "description": "Compare a monthly or weekly rent with ONS recorded rents for that outward code and "
+                           "rent type (median and quartile range), falling back to the ONS borough average; "
+                           "returns nearby cheaper boroughs, area context and a renters' rights checklist.",
             "tags": ["real-estate", "london", "rent", "tenants", "uk-open-data"],
             "examples": ["Is £1,900 a month fair for a 2-bed in E15 1AZ?"],
             "inputModes": ["application/json"],
@@ -687,11 +692,17 @@ def llms_txt(request: Request):
   `{{"postcode":"E15 1AZ","rent":1900,"rent_period":"pcm","bedroom_type":"2"}}`
   - `rent_period` is `pcm` (default) or `pw` (weekly, converted with x 52 / 12); `bedroom_type` is one of
     `room`, `studio`, `1`, `2`, `3`, `4plus`.
-  - Output: `borough`, `benchmark` (ONS average monthly rent for that size, difference, verdict), `context`
-    (EPC, crime, PTAL), `cheaper_boroughs` (up to 3 within 10 km), `deposit`, `checklist`, `warnings`.
-  - ONS publishes averages (means), not quartiles, and only for 1 to 4+ bedrooms. When there is no
-    like-for-like figure (room, studio, City of London) `benchmark.available` is false; nothing errors.
-  - Rent data: {rent_check.rents.meta.get("source")}, {rent_check.rents.meta.get("period")} (Open Government Licence v3.0).
+  - Output: `borough`, `benchmark` (level, method, median / quartiles or borough average, difference,
+    verdict, notes), `context` (EPC, crime, PTAL), `cheaper_boroughs` (up to 3 within 10 km), `deposit`,
+    `checklist`, `warnings`, `source`, `borough_source`.
+  - `benchmark.level` is `outward` (rents ONS recorded for that outward code and rent type: verdict from the
+    25th to 75th percentile range, or from the median when no range is published) or `borough` (ONS borough
+    average for 1 to 4+ bedrooms, used when the local sample is too small). When neither has a like-for-like
+    figure (for example a room with no local sample, or the City of London) `benchmark.available` is false;
+    nothing errors. Figures are unadjusted recorded rents; current asking rents may be higher.
+  - Local rents: {rent_check.rents.district_meta.get("source")}, {rent_check.rents.district_period_label()}.
+    Borough averages: {rent_check.rents.meta.get("source")}, {rent_check.rents.meta.get("period")}.
+    Both Open Government Licence v3.0; the two series are not comparable with each other.
   - Same x402 price as the postcode score. Errors: 422 invalid input, 404 not a London postcode (not charged).
 
 ## Payment
@@ -847,7 +858,7 @@ def install_x402(app: FastAPI) -> None:
             network=X402_NETWORK_CAIP,
             max_timeout_seconds=X402_MAX_TIMEOUT_SECONDS,
         ),
-        description="London rent check: a rent vs the official ONS borough average, with area context",
+        description="London rent check: a rent vs ONS local recorded rents or the borough average, with area context",
         mime_type="application/json",
         service_name="London Rent Check",
         tags=["real-estate", "london", "rent", "tenants"],

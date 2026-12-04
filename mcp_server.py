@@ -73,7 +73,8 @@ async def score_london_postcode(postcode: str) -> dict[str, Any]:
 
 @mcp.tool()
 async def check_london_rent(postcode: str, rent: float, bedroom_type: str, rent_period: str = "pcm") -> dict[str, Any]:
-    """Compare a London rent with the official ONS borough average; $0.05 USDC on Base when x402 is on.
+    """Compare a London rent with ONS recorded rents for the outward code (median and quartile range), or the
+    ONS borough average when the local sample is too small; $0.05 USDC on Base when x402 is on.
 
     bedroom_type: room, studio, 1, 2, 3 or 4plus. rent_period: pcm (per month) or pw (per week).
     """

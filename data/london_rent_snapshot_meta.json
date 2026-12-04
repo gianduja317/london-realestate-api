@@ -1,0 +1,91 @@
+{
+  "source": "ONS user-requested data: Private rental market in London",
+  "source_page": "https://www.ons.gov.uk/economy/inflationandpriceindices/adhocs/3389privaterentalmarketinlondonapril2025tomarch2026",
+  "source_file": "https://www.ons.gov.uk/file?uri=/economy/inflationandpriceindices/adhocs/3389privaterentalmarketinlondonapril2025tomarch2026/londonrentalstatsaccessibleq12026.xlsx",
+  "period_start": "2025-04",
+  "period_end": "2026-03",
+  "published": "27 April 2026",
+  "built": "2026-12-04",
+  "geography": "postcode district (outward code)",
+  "bedrooms": [
+    "room",
+    "studio",
+    "1",
+    "2",
+    "3",
+    "4plus"
+  ],
+  "statistics": "count of rents (rounded to 10), mean, lower quartile, median, upper quartile; GBP per month",
+  "low_sample_rule": "no published median, or count below 10",
+  "caveats": [
+    "Achieved rents collected by Rent Officers from landlords and letting agents; not asking prices.",
+    "Housing Benefit claimants are not included in the sample.",
+    "Not comparable with the ONS Price Index of Private Rents (different sample and method).",
+    "No adjustment for the mix or quality of homes; not suitable for trend analysis."
+  ],
+  "licence": "Open Government Licence v3.0",
+  "attribution": "Source: Office for National Statistics licensed under the Open Government Licence v3.0. Contains Valuation Office Agency data.",
+  "coverage": {
+    "districts": 330,
+    "explorer_codes": 249,
+    "explorer_missing_from_source": [
+      "E22"
+    ],
+    "by_bedrooms": {
+      "room": {
+        "usable": 80,
+        "low_sample": 169,
+        "with_quartiles": 46,
+        "thin_count_10": 52,
+        "median_min": 521,
+        "median_mid": 801,
+        "median_max": 1273
+      },
+      "studio": {
+        "usable": 113,
+        "low_sample": 136,
+        "with_quartiles": 67,
+        "thin_count_10": 64,
+        "median_min": 800,
+        "median_mid": 1228,
+        "median_max": 1998
+      },
+      "1": {
+        "usable": 228,
+        "low_sample": 21,
+        "with_quartiles": 210,
+        "thin_count_10": 33,
+        "median_min": 1125,
+        "median_mid": 1500,
+        "median_max": 4333
+      },
+      "2": {
+        "usable": 230,
+        "low_sample": 19,
+        "with_quartiles": 213,
+        "thin_count_10": 28,
+        "median_min": 1450,
+        "median_mid": 1800,
+        "median_max": 4550
+      },
+      "3": {
+        "usable": 215,
+        "low_sample": 34,
+        "with_quartiles": 202,
+        "thin_count_10": 31,
+        "median_min": 1474,
+        "median_mid": 2300,
+        "median_max": 6500
+      },
+      "4plus": {
+        "usable": 172,
+        "low_sample": 77,
+        "with_quartiles": 126,
+        "thin_count_10": 89,
+        "median_min": 1650,
+        "median_mid": 3000,
+        "median_max": 9975
+      }
+    }
+  }
+}

@@ -81,18 +81,30 @@ only and are not a formal RICS valuation or financial advice. PDFs use the bundl
 
 ### Rent Check (Buy | Rent toggle)
 
-On the "Check a home" tab, **Rent** compares a rent with the official borough average. Inputs: postcode,
-rent with a `pcm | pw` switch (weekly rent is converted with × 52 ÷ 12) and home size (room, studio,
-1-bed to 4+ bed). Output: the borough average for that size and how far the rent is above or below it,
-area context (transport, recorded crime, EPC, deprivation), up to three boroughs within 10 km with a lower
-average, deposit and rent-in-advance limits worked out for that rent, a renters' rights checklist for
-England (Renters' Rights Act 2025, Tenant Fees Act 2019), and a free 2-page Tenant Check Pack PDF.
+On the "Check a home" tab, **Rent** compares a rent with rents officially recorded in that area. Inputs:
+postcode, rent with a `pcm | pw` switch (weekly rent is converted with × 52 ÷ 12) and rent type (1-bed to
+4+ bed, room, studio; 1-bed is the default). Output: a verdict, area context (transport, recorded crime,
+EPC, deprivation), up to three boroughs within 10 km with a lower average, deposit and rent-in-advance
+limits worked out for that rent, a renters' rights checklist for England (Renters' Rights Act 2025, Tenant
+Fees Act 2019), and a free 2-page Tenant Check Pack PDF.
 
-Rent data is the ONS Price Index of Private Rents: an **average (mean)** per borough for 1, 2, 3 and 4+
-bedrooms. ONS publishes no quartiles and no room / studio figures, and none for the City of London. In
-those cases the page says "insufficient official sample" (or shows the 1-bed average for reference) and
-still returns everything else. The verdict bands are within ±10% = around average, above 10% = above,
-above 25% = well above. The Buy result also shows a rough gross yield: the borough 2-bed average rent
+The benchmark is chosen in this order:
+
+1. **Outward code** (`data/london_rent_snapshot_outward.csv`, built by `scripts/ingest_rent_districts.py`
+   from the ONS "Private rental market in London" release): the exact `(outward code, rent type)` row when
+   `low_sample` is 0. With published quartiles the verdict is below / within / above the typical range
+   (25th to 75th percentile); with a median only it uses ±10% bands around the median. A `sample_count` of
+   10 (ONS rounds to the nearest 10) adds a small-sample note.
+2. **Borough average** (`data/london_rents.csv`, ONS Price Index of Private Rents) for 1, 2, 3 and 4+
+   bedrooms when the outward code has no usable row: within ±10% = around average, above 10% = above,
+   above 25% = well above.
+3. **Room or studio with no local row**: no verdict; the borough 1-bed average is shown for reference.
+
+The two ONS series are not comparable (different samples and methods), so the figures are shown as
+published, never blended or uprated, each labelled with its own period. The local figures are rents
+actually agreed over 12 months, including existing tenancies, so the page notes that current asking rents
+may be higher. If the snapshot file is missing the app still starts and every check uses the borough
+average. The Buy result also shows a rough gross yield: the borough 2-bed average rent
 against the area's median price for a 70 m² home, before costs and tax.
 
 "Find an area" has the same Buy | Rent switch (one choice for both tabs). Buy is unchanged (outward
@@ -113,6 +125,16 @@ It writes `data/london_rents.csv`, `data/london_boroughs.csv`, `data/london_post
 and `data/london_rents_meta.json` (about 0.6 MB together; commit them). `GET /health` reports the loaded
 rent period under `rent_check`.
 
+Refresh the outward-code rents each quarter, when ONS publishes a new "Private rental market in London"
+page (pass its address with `--page`):
+
+```powershell
+.\.venv-build\Scripts\python scripts\ingest_rent_districts.py --page <new ONS page URL>
+```
+
+It writes `data/london_rent_snapshot_outward.csv` and `data/london_rent_snapshot_meta.json` (about 90 KB;
+commit them). `GET /health` reports them under `rent_check.local_rents`.
+
 ## Endpoints
 
 | Method | Path | Access | Purpose |
@@ -129,7 +151,7 @@ rent period under `rent_check`.
 | GET | `/llms.txt` | free | LLM-readable service description |
 | GET | `/openapi.json`, `/docs` | free | OpenAPI specification and Swagger UI |
 | GET | `/api/v1/london/score?postcode=E20 1EJ` | **paid (x402)** | Investment & ESG risk score |
-| POST | `/api/v1/rent-check` | **paid (x402), same price as the score; free when `ENABLE_X402=false`** | Rent vs ONS borough average, as JSON |
+| POST | `/api/v1/rent-check` | **paid (x402), same price as the score; free when `ENABLE_X402=false`** | Rent vs ONS local recorded rents (outward code) or the borough average, as JSON |
 | POST | `/api/v1/london/batch` | **$1.00 USDC via x402; RapidAPI plan billing** | Score 1-500 portfolio postcodes in one request |
 
 See the [London Borough / Outward-Code Rankings](LONDON_BOROUGH_RANKINGS.md) for data-backed top and bottom outward-code comparisons. The report ranks outward postal codes, not official borough boundaries.

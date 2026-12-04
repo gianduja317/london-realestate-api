@@ -10,7 +10,8 @@ Free (rate limited per IP)
   GET  /web/explore.csv        CSV download of the explorer rows
   GET  /web/explore-boroughs   Rent mode of "Find an area": one row per borough (ONS average rents +
                                borough means of PTAL, crime and EPC), and /web/explore-boroughs.csv
-  POST /web/rent-check         Rent Check: a rent vs the official ONS borough average (see rent_check.py)
+  POST /web/rent-check         Rent Check: a rent vs ONS recorded rents for the outward code, falling back to
+                               the ONS borough average (see rent_check.py)
   POST /web/tenant-pack.pdf    2-page Tenant Check Pack PDF for the same inputs
 
 Paid product (free while PAYWALL_ENABLED=false, the "Free Beta")
@@ -336,6 +337,7 @@ def render_app_html(request: Optional[Request] = None) -> str:
         "{{DISCLAIMER}}": WEB_DISCLAIMER,
         "{{N_RENT_BOROUGHS}}": _n_rent_boroughs(),
         "{{RENT_PERIOD}}": rent_check.rents.period_label() if rent_check.rents.loaded else "the latest month",
+        "{{LOCAL_RENT_PERIOD}}": rent_check.rents.district_period_label(),
     }
     page = (STATIC_DIR / "app.html").read_text(encoding="utf-8")
     for k, v in subs.items():
