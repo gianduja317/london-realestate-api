@@ -46,6 +46,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 import offer_pack
+import rent_check
 import payments
 import web
 from scoring import SCORING_VERSION, SUBSCORE_LABELS, SUBSCORE_WEIGHTS, Scorer
@@ -285,6 +286,7 @@ def health():
             "paywall_enabled": payments.paywall_enabled(),
             "payment_provider": payments.provider_name(),
         },
+        "rent_check": rent_check.rents.health(),
     }
 
 
@@ -501,7 +503,42 @@ def london_batch_score(request: BatchScoreRequest):
     }
 
 
-PAID_PATHS = [route.path for route in score_router.routes]
+# ---------------------------------------------------------------------------
+# Router: paid (x402) - London Rent Check
+# ---------------------------------------------------------------------------
+RENT_CHECK_PATH = "/api/v1/rent-check"
+rent_router = APIRouter(tags=["Paid (x402)"])
+
+
+def run_rent_check(inp: dict) -> dict:
+    """Shared by the paid API route and the free web routes (web.py)."""
+    if not store.loaded:
+        raise HTTPException(status_code=503, detail=f"Dataset not loaded: {store.error}")
+    if not rent_check.rents.loaded:
+        raise HTTPException(status_code=503, detail=f"Rent data not loaded: {rent_check.rents.error}")
+    try:
+        return rent_check.compute(store, normalize_postcode, inp)
+    except rent_check.RentCheckError as exc:  # 404 / 422 are not settled by x402, so the caller is not charged
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+@rent_router.post(
+    RENT_CHECK_PATH,
+    summary="Compare a London rent with the official ONS borough average (paid via x402 or RapidAPI)",
+    description=(
+        "For a London postcode, a rent (per month or per week) and a home size, returns the ONS Price Index "
+        "of Private Rents borough average for that size, the difference and a verdict, area context (EPC, "
+        "recorded crime, PTAL), up to three nearby boroughs with a lower average, and a renters' rights "
+        "checklist for England. ONS publishes averages (means) for 1 to 4+ bedroom homes only: for a room, a "
+        "studio, or a borough with no published figure, `benchmark.available` is false and the rest of the "
+        "response is still returned. Requires an x402 payment when x402 is enabled; free otherwise."
+    ),
+)
+def rent_check_api(body: rent_check.RentCheckRequest):
+    return run_rent_check(body.model_dump())
+
+
+PAID_PATHS = [route.path for route in score_router.routes] + [RENT_CHECK_PATH]
 
 
 # ---------------------------------------------------------------------------
@@ -578,6 +615,15 @@ def agent_card(request: Request):
             "examples": ["Score the London portfolio E20 1EJ, SW1A 1AA and EC1A 1BB"],
             "inputModes": ["application/json"],
             "outputModes": ["application/json"],
+        }, {
+            "id": "london-rent-check",
+            "name": "London rent check",
+            "description": "Compare a monthly or weekly rent with the official ONS borough average for that "
+                           "home size; returns nearby cheaper boroughs, area context and a renters' rights checklist.",
+            "tags": ["real-estate", "london", "rent", "tenants", "uk-open-data"],
+            "examples": ["Is £1,900 a month fair for a 2-bed in E15 1AZ?"],
+            "inputModes": ["application/json"],
+            "outputModes": ["application/json"],
         }],
         "endpoints": [{
             "method": "GET",
@@ -593,6 +639,12 @@ def agent_card(request: Request):
                 "postcodes": {"type": "array", "items": {"type": "string"},
                               "minItems": 1, "maxItems": 500}}, "required": ["postcodes"]},
             "pricing": pricing_info(BATCH_PRICE_ATOMIC),
+        }, {
+            "method": "POST",
+            "url": f"{base}{RENT_CHECK_PATH}",
+            "example": {"postcode": "E15 1AZ", "rent": 1900, "rent_period": "pcm", "bedroom_type": "2"},
+            "input_schema": rent_check.RentCheckRequest.model_json_schema(),
+            "pricing": pricing_info(),
         }],
         "free_endpoints": [f"{base}/api/v1/london/sample", f"{base}/health", f"{base}/llms.txt", f"{base}/openapi.json",
                            f"{base}/app"],
@@ -630,6 +682,17 @@ def llms_txt(request: Request):
   - Accepts 1-500 postcode/outward-code strings. Invalid or missing entries are returned as item errors.
   - x402 price: $1.00 USDC per request; a valid RapidAPI proxy secret can also authorize the request.
   - Summary includes requested, scored, not_found, mean_score and median_score.
+
+- [Rent check]({base}{RENT_CHECK_PATH}): `POST {RENT_CHECK_PATH}` with JSON
+  `{{"postcode":"E15 1AZ","rent":1900,"rent_period":"pcm","bedroom_type":"2"}}`
+  - `rent_period` is `pcm` (default) or `pw` (weekly, converted with x 52 / 12); `bedroom_type` is one of
+    `room`, `studio`, `1`, `2`, `3`, `4plus`.
+  - Output: `borough`, `benchmark` (ONS average monthly rent for that size, difference, verdict), `context`
+    (EPC, crime, PTAL), `cheaper_boroughs` (up to 3 within 10 km), `deposit`, `checklist`, `warnings`.
+  - ONS publishes averages (means), not quartiles, and only for 1 to 4+ bedrooms. When there is no
+    like-for-like figure (room, studio, City of London) `benchmark.available` is false; nothing errors.
+  - Rent data: {rent_check.rents.meta.get("source")}, {rent_check.rents.meta.get("period")} (Open Government Licence v3.0).
+  - Same x402 price as the postcode score. Errors: 422 invalid input, 404 not a London postcode (not charged).
 
 ## Payment
 
@@ -776,6 +839,19 @@ def install_x402(app: FastAPI) -> None:
             tags=["real-estate", "london", "portfolio", "batch", "esg", "risk"],
         ),
     }
+    routes[f"POST {RENT_CHECK_PATH}"] = RouteConfig(
+        accepts=PaymentOption(
+            scheme="exact",
+            pay_to=X402_PAY_TO,
+            price=f"${X402_PRICE_USD:f}",
+            network=X402_NETWORK_CAIP,
+            max_timeout_seconds=X402_MAX_TIMEOUT_SECONDS,
+        ),
+        description="London rent check: a rent vs the official ONS borough average, with area context",
+        mime_type="application/json",
+        service_name="London Rent Check",
+        tags=["real-estate", "london", "rent", "tenants"],
+    )
     # Created once at start-up: queries the facilitator's /supported endpoint and exits
     # the process on a permanent misconfiguration (e.g. network not supported by facilitator).
     x402_dispatch = payment_middleware(routes, server)
@@ -790,6 +866,7 @@ def install_x402(app: FastAPI) -> None:
 async def lifespan(_app: FastAPI):
     store.load(DATA_PATH)
     offer_pack.trend.load(TREND_PATH)
+    rent_check.rents.load()
     yield
 
 
@@ -813,9 +890,11 @@ app = FastAPI(
 app.include_router(health_router)
 app.include_router(discovery_router)
 app.include_router(score_router)
-web.configure(store=store, score_fn=london_score, attribution=ATTRIBUTION, normalize=normalize_postcode)
+app.include_router(rent_router)
+web.configure(store=store, score_fn=london_score, attribution=ATTRIBUTION, normalize=normalize_postcode,
+              rent_fn=run_rent_check)
 app.include_router(web.web_router)  # free web app; not in PAID_PATHS, so x402/RapidAPI are unaffected
-install_x402(app)  # applies only to PAID_PATHS (score_router)
+install_x402(app)  # applies only to PAID_PATHS (score_router and rent_router)
 
 
 @app.get("/", include_in_schema=False)

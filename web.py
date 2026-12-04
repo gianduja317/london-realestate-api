@@ -8,6 +8,8 @@ Free (rate limited per IP)
                                (all property types) + postcode location/ESG figures
   GET  /web/explore            Outward-code explorer rows
   GET  /web/explore.csv        CSV download of the explorer rows
+  POST /web/rent-check         Rent Check: a rent vs the official ONS borough average (see rent_check.py)
+  POST /web/tenant-pack.pdf    2-page Tenant Check Pack PDF for the same inputs
 
 Paid product (free while PAYWALL_ENABLED=false, the "Free Beta")
   POST /web/offer-pack.pdf     3-page London Offer Pack for one home (see offer_pack.py)
@@ -39,6 +41,7 @@ from pydantic import BaseModel, Field
 
 import offer_pack
 import payments
+import rent_check
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -99,6 +102,7 @@ class _Deps:
     store: Any = None
     score_fn: Optional[Callable[..., dict]] = None
     normalize: Optional[Callable[[str], dict]] = None
+    rent_fn: Optional[Callable[[dict], dict]] = None
     attribution: str = ""
 
 
@@ -106,8 +110,10 @@ deps = _Deps()
 
 
 def configure(store: Any, score_fn: Callable[..., dict], attribution: str,
-              normalize: Optional[Callable[[str], dict]] = None) -> None:
+              normalize: Optional[Callable[[str], dict]] = None,
+              rent_fn: Optional[Callable[[dict], dict]] = None) -> None:
     deps.store, deps.score_fn, deps.attribution, deps.normalize = store, score_fn, attribution, normalize
+    deps.rent_fn = rent_fn
 
 
 def _require_loaded() -> None:
@@ -159,6 +165,8 @@ def lookup_summary(postcode: str) -> dict:
         "pm25_ug_m3": e.get("pm25_ug_m3"),
         # 0-100: share of London postcodes this place does better than (same scale as the Offer Pack bars)
         "london_scores": _london_scores(e, out),
+        # rough only: borough 2-bed average rent (ONS) against this area's price for a 70 m² home
+        "gross_yield": rent_check.gross_yield(deps.store, q["outward_code"]),
         "windows": {"recent": info.get("window_recent_3y"), "cagr_start": info.get("window_cagr_start"),
                     "cagr_end": info.get("window_cagr_end")},
         "data_through": info.get("transactions_through"),
@@ -280,6 +288,7 @@ def render_app_html() -> str:
         "{{PRODUCT_NAME}}": str(cfg["product"]),
         "{{PRICE_LABEL}}": str(cfg["price_label"]),
         "{{DISCLAIMER}}": WEB_DISCLAIMER,
+        "{{RENT_PERIOD}}": rent_check.rents.period_label() if rent_check.rents.loaded else "the latest month",
     }
     html = (STATIC_DIR / "app.html").read_text(encoding="utf-8")
     for k, v in subs.items():
@@ -386,6 +395,22 @@ def web_offer_pack(request: Request, body: OfferPackRequest):
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"',
                              "Cache-Control": "no-store", "X-Access-Mode": access.mode})
+
+
+@web_router.post("/web/rent-check", summary="Web app: free Rent Check (rate limited)")
+def web_rent_check(request: Request, body: rent_check.RentCheckRequest):
+    rate_limit(request)
+    return deps.rent_fn(body.model_dump())
+
+
+@web_router.post("/web/tenant-pack.pdf", summary="Web app: free 2-page Tenant Check Pack PDF (rate limited)")
+def web_tenant_pack(request: Request, body: rent_check.RentCheckRequest):
+    rate_limit(request)
+    ctx = deps.rent_fn(body.model_dump())
+    pdf = rent_check.build_pdf(ctx, deps.attribution)
+    fname = f"london_tenant_check_{ctx['postcode'].replace(' ', '')}.pdf"
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"', "Cache-Control": "no-store"})
 
 
 class CheckoutRequest(BaseModel):

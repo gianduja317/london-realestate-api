@@ -1,0 +1,17 @@
+{
+  "source": "ONS Price Index of Private Rents (PIPR), UK: monthly price statistics",
+  "source_url": "https://www.ons.gov.uk/economy/inflationandpriceindices/datasets/priceindexofprivaterentsukmonthlypricestatistics",
+  "release_date": "18 November 2026",
+  "period": "2026-10",
+  "statistic": "average (mean) monthly private rent, new and existing tenancies",
+  "bedrooms": [
+    "any",
+    "1",
+    "2",
+    "3",
+    "4plus"
+  ],
+  "lookup_source": "ONS Postcode Directory (NOV_2026)",
+  "licence": "Open Government Licence v3.0",
+  "attribution": "Source: Office for National Statistics licensed under the Open Government Licence v3.0. Contains OS data \u00a9 Crown copyright and database right; contains Royal Mail data \u00a9 Royal Mail copyright and database right."
+}

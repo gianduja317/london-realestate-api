@@ -79,6 +79,32 @@ After a download the web app shows a feedback link (`FEEDBACK_URL`, default: a G
 only and are not a formal RICS valuation or financial advice. PDFs use the bundled DejaVu Sans font
 (`static/fonts/`, DejaVu font licence).
 
+### Rent Check (Buy | Rent toggle)
+
+On the "Check a home" tab, **Rent** compares a rent with the official borough average. Inputs: postcode,
+rent with a `pcm | pw` switch (weekly rent is converted with × 52 ÷ 12) and home size (room, studio,
+1-bed to 4+ bed). Output: the borough average for that size and how far the rent is above or below it,
+area context (transport, recorded crime, EPC, deprivation), up to three boroughs within 10 km with a lower
+average, deposit and rent-in-advance limits worked out for that rent, a renters' rights checklist for
+England (Renters' Rights Act 2025, Tenant Fees Act 2019), and a free 2-page Tenant Check Pack PDF.
+
+Rent data is the ONS Price Index of Private Rents: an **average (mean)** per borough for 1, 2, 3 and 4+
+bedrooms. ONS publishes no quartiles and no room / studio figures, and none for the City of London. In
+those cases the page says "insufficient official sample" (or shows the 1-bed average for reference) and
+still returns everything else. The verdict bands are within ±10% = around average, above 10% = above,
+above 25% = well above. The Buy result also shows a rough gross yield: the borough 2-bed average rent
+against the area's median price for a 70 m² home, before costs and tax.
+
+Refresh the rent data monthly (needs `requirements-build.txt`; ONSPD must already be in `data/raw_official/`):
+
+```powershell
+.\.venv-build\Scripts\python scripts\ingest_rents.py
+```
+
+It writes `data/london_rents.csv`, `data/london_boroughs.csv`, `data/london_postcode_borough.parquet`
+and `data/london_rents_meta.json` (about 0.6 MB together; commit them). `GET /health` reports the loaded
+rent period under `rent_check`.
+
 ## Endpoints
 
 | Method | Path | Access | Purpose |
@@ -86,6 +112,7 @@ only and are not a formal RICS valuation or financial advice. PDFs use the bundl
 | GET | `/app` (and `/` for browsers) | free | Web app |
 | GET | `/web/lookup`, `/web/explore`, `/web/explore.csv` | free, rate limited | Web app data |
 | POST | `/web/offer-pack.pdf` | £7.99 (free beta), rate limited | 3-page London Offer Pack PDF |
+| POST | `/web/rent-check`, `/web/tenant-pack.pdf` | free, rate limited | Rent Check data and 2-page Tenant Check Pack PDF |
 | POST | `/web/checkout` | when the paywall is on | Start a checkout with the configured payment provider |
 | GET | `/api/v1/london/sample` | free | Fixed sample for E20 1EJ |
 | GET | `/health` | free | Service and dataset status |
@@ -93,6 +120,7 @@ only and are not a formal RICS valuation or financial advice. PDFs use the bundl
 | GET | `/llms.txt` | free | LLM-readable service description |
 | GET | `/openapi.json`, `/docs` | free | OpenAPI specification and Swagger UI |
 | GET | `/api/v1/london/score?postcode=E20 1EJ` | **paid (x402)** | Investment & ESG risk score |
+| POST | `/api/v1/rent-check` | **paid (x402), same price as the score; free when `ENABLE_X402=false`** | Rent vs ONS borough average, as JSON |
 | POST | `/api/v1/london/batch` | **$1.00 USDC via x402; RapidAPI plan billing** | Score 1-500 portfolio postcodes in one request |
 
 See the [London Borough / Outward-Code Rankings](LONDON_BOROUGH_RANKINGS.md) for data-backed top and bottom outward-code comparisons. The report ranks outward postal codes, not official borough boundaries.
