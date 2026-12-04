@@ -351,7 +351,13 @@
 
   <!-- ============================== TAB 2 ============================== -->
   <section id="panel-explore" role="tabpanel" aria-labelledby="tab-explore" class="hidden pt-6">
-    <p class="panel-intro">Not sure where to look yet? Set your budget and what matters to you, and compare {{N_AREAS}} London areas side by side.</p>
+    <p id="x-intro-buy" class="panel-intro">Not sure where to look yet? Set your budget and what matters to you, and compare {{N_AREAS}} London areas side by side.</p>
+    <p id="x-intro-rent" class="panel-intro hidden">Not sure where to rent yet? Set your monthly budget and what matters to you, and compare {{N_RENT_BOROUGHS}} London boroughs side by side.</p>
+    <div class="seg mb-5" role="group" aria-label="Are you buying or renting?">
+      <button type="button" id="xmode-buy" class="seg-btn" aria-pressed="true">Buy</button>
+      <button type="button" id="xmode-rent" class="seg-btn" aria-pressed="false">Rent</button>
+    </div>
+    <div id="x-buy">
     <div class="card p-5 sm:p-7">
       <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3" role="group" aria-labelledby="quick-start-label">
         <span id="quick-start-label" class="eyebrow sm:text-[13px] sm:font-medium sm:normal-case sm:tracking-normal">Quick start</span>
@@ -445,6 +451,98 @@
       </table>
     </div>
     <p class="mt-3 text-xs text-slate-400">Shows London postcode areas (e.g. E15, SW11) with {{EXPLORER_MIN_SALES}}+ sales since {{RECENT_FROM_YEAR}}. Tap a column to sort.</p>
+    </div>
+
+    <!-- Rent mode: boroughs, ONS average rents -->
+    <div id="x-rent" class="hidden">
+    <div class="card p-5 sm:p-7">
+      <div class="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:gap-3" role="group" aria-labelledby="rent-quick-start-label">
+        <span id="rent-quick-start-label" class="eyebrow sm:text-[13px] sm:font-medium sm:normal-case sm:tracking-normal">Quick start</span>
+        <div class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+          <button type="button" class="preset" data-rpreset="commute"><span class="preset-icon" aria-hidden="true">🚇</span>Easy commute</button>
+          <button type="button" class="preset" data-rpreset="quiet"><span class="preset-icon" aria-hidden="true">🌳</span>Quieter streets</button>
+          <button type="button" class="preset" data-rpreset="energy"><span class="preset-icon" aria-hidden="true">💡</span>Lower energy bills</button>
+          <button type="button" class="preset" data-rpreset="value"><span class="preset-icon" aria-hidden="true">💷</span>Lowest rent</button>
+        </div>
+      </div>
+
+      <form id="rent-filter-form" class="mt-6 grid gap-x-8 gap-y-6 border-t border-[#E2E8F0] pt-6 md:grid-cols-2 lg:grid-cols-3" novalidate>
+        <fieldset class="lg:row-span-2">
+          <legend class="label">What's your rent budget?</legend>
+          <div class="mt-1.5 flex items-stretch gap-2">
+            <div class="relative min-w-0 flex-1">
+              <span class="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400">£</span>
+              <input id="in-rent-budget" type="number" min="0" step="50" inputmode="decimal" placeholder="e.g. 2000" class="field !mt-0 pl-7" aria-label="Rent budget">
+            </div>
+            <div class="seg seg-sm" role="group" aria-label="Is the budget per month or per week?">
+              <button type="button" class="seg-btn" data-xperiod="pcm" aria-pressed="true" title="Per calendar month">pcm</button>
+              <button type="button" class="seg-btn" data-xperiod="pw" aria-pressed="false" title="Per week">pw</button>
+            </div>
+          </div>
+          <p class="mt-3 text-[13px] text-slate-500">For a home with</p>
+          <div class="chips mt-1.5">
+            <label><input type="radio" name="bedrooms" value="1" class="chip-input sr-only"><span class="chip">1 bedroom</span></label>
+            <label><input type="radio" name="bedrooms" value="2" class="chip-input sr-only" checked><span class="chip">2 bedrooms</span></label>
+            <label><input type="radio" name="bedrooms" value="3" class="chip-input sr-only"><span class="chip">3 bedrooms</span></label>
+            <label><input type="radio" name="bedrooms" value="4plus" class="chip-input sr-only"><span class="chip">4+ bedrooms</span></label>
+          </div>
+          <p id="rent-budget-note" class="num mt-2.5 min-h-[1.1rem] text-[13px] text-slate-500"></p>
+        </fieldset>
+
+        <fieldset>
+          <legend class="label">Getting around <span class="font-normal text-slate-400">· public transport</span></legend>
+          <div class="chips mt-1.5">
+            <label><input type="radio" name="min_ptal" value="" class="chip-input sr-only" checked><span class="chip">Any</span></label>
+            <label><input type="radio" name="min_ptal" value="3" class="chip-input sr-only"><span class="chip">Fair or better</span></label>
+            <label><input type="radio" name="min_ptal" value="4" class="chip-input sr-only"><span class="chip">Good or better</span></label>
+            <label><input type="radio" name="min_ptal" value="5" class="chip-input sr-only"><span class="chip">Excellent</span></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend class="label">Safety <span class="font-normal text-slate-400">· recorded crime</span></legend>
+          <div class="chips mt-1.5">
+            <label><input type="radio" name="max_crime" value="" class="chip-input sr-only" checked><span class="chip">Any</span></label>
+            <label><input type="radio" name="max_crime" value="" data-pct="0.67" class="chip-input sr-only"><span class="chip">Average or lower</span></label>
+            <label><input type="radio" name="max_crime" value="" data-pct="0.33" class="chip-input sr-only"><span class="chip">Lower than most</span></label>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend class="label">Energy efficiency <span class="font-normal text-slate-400">· EPC</span></legend>
+          <div class="chips mt-1.5">
+            <label><input type="radio" name="min_epc" value="" class="chip-input sr-only" checked><span class="chip">Any</span></label>
+            <label><input type="radio" name="min_epc" value="" data-pct="0.33" class="chip-input sr-only"><span class="chip">Average or better</span></label>
+            <label><input type="radio" name="min_epc" value="" data-pct="0.67" class="chip-input sr-only"><span class="chip">Better than most</span></label>
+          </div>
+        </fieldset>
+
+        <div class="flex items-end md:col-span-2 lg:col-span-1 lg:justify-end">
+          <button type="reset" class="btn-ghost">Clear all</button>
+        </div>
+      </form>
+    </div>
+    <div class="mt-6 flex flex-wrap items-center justify-between gap-3">
+      <p id="rent-explore-count" class="num text-sm font-medium text-slate-600" aria-live="polite"></p>
+      <button id="btn-rent-csv" class="btn-ghost border-navy font-semibold text-navy">Download CSV</button>
+    </div>
+    <div class="card mt-3 overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead class="border-b border-[#E2E8F0] bg-[#FBFAF8] text-left text-[11px] font-semibold uppercase tracking-[.08em] text-slate-500">
+          <tr>
+            <th data-rsort="borough_name" class="px-4 py-3" title="London borough">Borough</th>
+            <th data-rsort="rent" class="px-4 py-3" title="ONS average (mean) monthly private rent for the home size you picked, new and existing tenancies">Average rent</th>
+            <th data-rsort="ptal" class="px-4 py-3" title="TfL public transport access level (PTAL), averaged across the borough: 0 = poor, 6.5 = best">Transport</th>
+            <th data-rsort="crime_per_year" class="px-4 py-3" title="Recorded crimes per year in a typical neighbourhood of the borough, compared with other boroughs. Busy central boroughs score higher because of visitors.">Safety</th>
+            <th data-rsort="epc_efficiency" class="px-4 py-3" title="Average EPC energy-efficiency score of homes in the borough, compared with other boroughs (69+ is roughly a C rating)">Energy</th>
+            <th data-rsort="rent_change" class="px-4 py-3 text-right" title="Change in the average rent over the past 12 months (ONS)">Rent change</th>
+          </tr>
+        </thead>
+        <tbody id="rent-explore-body" class="divide-y divide-slate-100"></tbody>
+      </table>
+    </div>
+    <p class="mt-3 text-xs leading-relaxed text-slate-400">Average rents: ONS, <span id="rent-explore-period">{{RENT_PERIOD}}</span>. Transport, safety and energy are averages across each borough's postcodes, and streets within a borough differ a lot. An average is not a limit: boroughs just over your budget still have homes within it. <span id="rent-explore-excluded"></span> Tap a column to sort.</p>
+    </div>
   </section>
 
   <p class="mt-14 text-xs font-semibold text-slate-600">{{DISCLAIMER}}</p>
@@ -499,6 +597,7 @@
       b.setAttribute("aria-selected", String(on));
     }
     if (!isCheck && !explore.loaded) loadExplore();
+    if (!isCheck) syncExploreMode();
   }
   $("tab-check").onclick = () => showTab("check");
   $("tab-explore").onclick = () => showTab("explore");
@@ -640,6 +739,7 @@
     // carry the postcode across
     const from = $(rent ? "in-postcode" : "in-rent-postcode"), to = $(rent ? "in-rent-postcode" : "in-postcode");
     if (!to.value.trim() && from.value.trim()) to.value = from.value;
+    syncExploreMode();   // "Find an area" follows the same Buy / Rent choice
   }
   $("mode-buy").onclick = () => showMode("buy");
   $("mode-rent").onclick = () => showMode("rent");
@@ -1042,6 +1142,201 @@
     applyLocal();
   }, 0));
   filterForm.addEventListener("submit", (ev) => { ev.preventDefault(); applyLocal(); });
+
+  // ---------------- tab 2, Rent mode: boroughs (free) ----------------
+  const rex = { loaded: false, loading: false, rows: [], sort: "rent", order: "asc", cut: {}, period: "pcm" };
+  const rentFilterForm = $("rent-filter-form");
+  const rexBed = () => (rentFilterForm.querySelector("input[name=bedrooms]:checked") || {}).value || "2";
+  const rexBedLabel = () => ({ "1": "1-bed", "2": "2-bed", "3": "3-bed", "4plus": "4+ bed" })[rexBed()];
+  // monthly budget; a weekly budget is converted the same way as on the Rent check (x 52 / 12)
+  function rexBudget() {
+    const v = parseFloat($("in-rent-budget").value);
+    return v > 0 ? (rex.period === "pw" ? v * 52 / 12 : v) : null;
+  }
+  const rexValue = (r, k) => k === "rent" ? r["rent_" + rexBed()] : k === "rent_change" ? r["rent_change_pct_" + rexBed()] : r[k];
+  function rexQuantile(key, p) {
+    const v = rex.rows.map((r) => r[key]).filter((x) => x != null).sort((a, b) => a - b);
+    return v.length ? v[Math.floor(p * (v.length - 1))] : null;
+  }
+  // borough-relative cut points for the safety and energy chips and badges
+  function rexSetCuts() {
+    rex.cut = { crime33: rexQuantile("crime_per_year", 0.33), crime67: rexQuantile("crime_per_year", 0.67),
+                epc33: rexQuantile("epc_efficiency", 0.33), epc67: rexQuantile("epc_efficiency", 0.67) };
+    for (const input of rentFilterForm.querySelectorAll("input[data-pct]")) {
+      const q = rexQuantile(input.name === "max_crime" ? "crime_per_year" : "epc_efficiency", parseFloat(input.dataset.pct));
+      input.value = q == null ? "" : String(q);
+    }
+  }
+  function rexFilters() {
+    const f = {};
+    for (const [k, v] of new FormData(rentFilterForm)) {
+      if (["min_ptal", "max_crime", "min_epc"].includes(k) && v !== "" && !isNaN(parseFloat(v))) f[k] = parseFloat(v);
+    }
+    return f;
+  }
+  // 0 = within budget, 1 = up to 10% over, 2 = over, 3 = no figure
+  function rexBudgetGroup(rent, budget) {
+    return rent == null ? 3 : budget == null ? 0 : rent <= budget ? 0 : rent <= budget * 1.1 ? 1 : 2;
+  }
+
+  function rexApply() {
+    for (const b of document.querySelectorAll("[data-xperiod]")) b.setAttribute("aria-pressed", String(b.dataset.xperiod === rex.period));
+    const raw = parseFloat($("in-rent-budget").value), budget = rexBudget();
+    $("in-rent-budget").placeholder = rex.period === "pw" ? "e.g. 460" : "e.g. 2000";
+    $("rent-budget-note").textContent = budget == null ? "" : rex.period === "pw" ? "= " + gbp(budget) + " a month (× 52 ÷ 12)" : "";
+    if (!rex.loaded) return;
+    const f = rexFilters();
+    const ok = (r) =>
+      (f.min_ptal == null || (r.ptal != null && r.ptal >= f.min_ptal)) &&
+      (f.max_crime == null || (r.crime_per_year != null && r.crime_per_year <= f.max_crime)) &&
+      (f.min_epc == null || (r.epc_efficiency != null && r.epc_efficiency >= f.min_epc));
+    const k = rex.sort, dir = rex.order === "asc" ? 1 : -1, bed = rexBed();
+    const out = rex.rows.filter(ok).sort((a, b) => {
+      // boroughs within budget come first, then just over, then over; the chosen column orders each group
+      const g = rexBudgetGroup(a["rent_" + bed], budget) - rexBudgetGroup(b["rent_" + bed], budget);
+      if (g) return g;
+      const x = rexValue(a, k), y = rexValue(b, k);
+      if (x == null) return y == null ? a.borough_name.localeCompare(b.borough_name) : 1;
+      if (y == null) return -1;
+      return (typeof x === "string" ? x.localeCompare(y) : x < y ? -1 : x > y ? 1 : 0) * dir || a.borough_name.localeCompare(b.borough_name);
+    });
+    rexRender(out, budget);
+  }
+
+  function rexSafetyBadge(v) {
+    if (v == null) return badgeCell("—", "mid");
+    const c = rex.cut;
+    const [label, tone] = v <= c.crime33 ? ["Lower crime", "good"] : v <= c.crime67 ? ["Average", "mid"] : ["Higher crime", "low"];
+    return badgeCell(label, tone, Math.round(v).toLocaleString("en-GB") + "/yr");
+  }
+  function rexEnergyBadge(v) {
+    if (v == null) return badgeCell("—", "mid");
+    const c = rex.cut;
+    const [label, tone] = v >= c.epc67 ? ["More efficient", "good"] : v >= c.epc33 ? ["Average", "mid"] : ["Less efficient", "low"];
+    return badgeCell(label, tone, num(v, 0));
+  }
+  const BUDGET_BADGE = [["Within budget", "good"], ["Just over budget", "mid"], ["Over budget", "low"]];
+
+  function rexRow(r, budget) {
+    const bed = rexBed(), rent = r["rent_" + bed], change = r["rent_change_pct_" + bed];
+    const tr = el("tr", "transition-colors hover:bg-slate-50");
+    tr.append(el("td", "px-4 py-2.5 font-semibold text-navy", r.borough_name));
+    const cell = el("td", "px-4 py-2.5 align-middle");
+    cell.append(el("div", "num font-semibold text-navy", rent == null ? "—" : gbp(rent) + " a month"));
+    if (rent == null) cell.append(el("div", "text-xs text-slate-400", "No official figure for this size"));
+    else if (budget != null) {
+      const [label, tone] = BUDGET_BADGE[rexBudgetGroup(rent, budget)], diff = Math.round(budget - rent);
+      const line = el("div", "mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5");
+      line.append(el("span", "inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ring-inset " + TONE[tone], label),
+                  el("span", "num text-xs text-slate-400", diff === 0 ? "on budget" : gbp(Math.abs(diff)) + (diff > 0 ? " under" : " over")));
+      cell.append(line);
+    }
+    tr.append(cell, transportBadge(r.ptal), rexSafetyBadge(r.crime_per_year), rexEnergyBadge(r.epc_efficiency),
+              el("td", "num px-4 py-2.5 text-right text-slate-700", change == null ? "—" : pct(change, 1) + " a year"));
+    return tr;
+  }
+
+  function rexRender(rows, budget) {
+    const body = $("rent-explore-body"); body.replaceChildren();
+    for (const r of rows) body.append(rexRow(r, budget));
+    if (!rows.length) {
+      const td = el("td", "px-4 py-10 text-center text-sm text-slate-500", "No boroughs match all of these. Try relaxing one filter, or ");
+      td.colSpan = 6;
+      const clear = el("button", "font-medium text-teal-700 underline underline-offset-2 hover:text-teal-800", "clear all");
+      clear.type = "button"; clear.onclick = () => rentFilterForm.reset();
+      td.append(clear, document.createTextNode("."));
+      const tr = el("tr"); tr.append(td); body.append(tr);
+    }
+    const bed = rexBed();
+    let text = rows.length + " borough" + (rows.length === 1 ? "" : "s") + " · " + rexBedLabel() + " average rent";
+    if (budget != null && rows.length) {
+      const within = rows.filter((r) => rexBudgetGroup(r["rent_" + bed], budget) === 0).length;
+      text = rows.length + " borough" + (rows.length === 1 ? "" : "s") + " · " + within + " within your " + gbp(budget) + " a month budget for a " + rexBedLabel();
+    }
+    $("rent-explore-count").textContent = text;
+    for (const th of document.querySelectorAll("th[data-rsort]")) {
+      const on = th.dataset.rsort === rex.sort;
+      th.setAttribute("aria-sort", on ? (rex.order === "asc" ? "ascending" : "descending") : "none");
+      th.textContent = th.textContent.replace(/ [▲▼]$/, "") + (on ? (rex.order === "asc" ? " ▲" : " ▼") : "");
+    }
+  }
+
+  async function rexLoad() {
+    if (rex.loading) return;
+    rex.loading = true;
+    $("rent-explore-count").textContent = "Loading boroughs…";
+    try {
+      const r = await api("/web/explore-boroughs", { onSlow: () => { $("rent-explore-count").textContent = "Waking up the server…"; } });
+      const d = await r.json();
+      rex.loaded = true;
+      rex.rows = d.rows;
+      if (d.period_label) $("rent-explore-period").textContent = d.period_label;
+      $("rent-explore-excluded").textContent = d.excluded.length
+        ? d.excluded.map((x) => x.borough_name).join(", ") + (d.excluded.length === 1 ? " is" : " are") + " not shown: ONS publishes no average rent there." : "";
+      rexSetCuts();
+      rexApply();
+    } catch (e) { $("rent-explore-count").textContent = e.message; }
+    finally { rex.loading = false; }
+  }
+
+  // one Buy / Rent choice for both tabs
+  function syncExploreMode() {
+    const rent = mode === "rent";
+    $("xmode-buy").setAttribute("aria-pressed", String(!rent));
+    $("xmode-rent").setAttribute("aria-pressed", String(rent));
+    $("x-intro-buy").classList.toggle("hidden", rent);
+    $("x-intro-rent").classList.toggle("hidden", !rent);
+    $("x-buy").classList.toggle("hidden", rent);
+    $("x-rent").classList.toggle("hidden", !rent);
+    if (rent && !rex.loaded && !$("panel-explore").classList.contains("hidden")) rexLoad();
+  }
+  $("xmode-buy").onclick = () => showMode("buy");
+  $("xmode-rent").onclick = () => showMode("rent");
+
+  for (const b of document.querySelectorAll("[data-xperiod]")) b.onclick = () => { rex.period = b.dataset.xperiod; rexApply(); };
+  for (const th of document.querySelectorAll("th[data-rsort]")) {
+    th.style.cursor = "pointer"; th.style.whiteSpace = "nowrap";
+    th.addEventListener("click", () => {
+      const k = th.dataset.rsort;
+      const first = k === "ptal" || k === "epc_efficiency" ? "desc" : "asc";   // best first
+      rex.order = rex.sort === k ? (rex.order === "asc" ? "desc" : "asc") : first;
+      rex.sort = k;
+      rexApply();
+    });
+  }
+  const RENT_PRESETS = {
+    commute: { min_ptal: "4", sort: ["ptal", "desc"] },
+    quiet: { max_crime: "0.33", sort: ["crime_per_year", "asc"] },
+    energy: { min_epc: "0.67", sort: ["epc_efficiency", "desc"] },
+    value: { min_ptal: "3", sort: ["rent", "asc"] },
+  };
+  const rexClearPresets = () => { for (const x of document.querySelectorAll("[data-rpreset]")) x.setAttribute("aria-pressed", "false"); };
+  for (const b of document.querySelectorAll("[data-rpreset]")) {
+    b.addEventListener("click", () => {
+      const p = RENT_PRESETS[b.dataset.rpreset];
+      for (const name of ["min_ptal", "max_crime", "min_epc"]) {
+        const inputs = [...rentFilterForm.querySelectorAll("input[name=" + name + "]")];
+        (inputs.find((i) => (i.dataset.pct || i.value) === (p[name] || "")) || inputs[0]).checked = true;
+      }
+      [rex.sort, rex.order] = p.sort;
+      for (const x of document.querySelectorAll("[data-rpreset]")) x.setAttribute("aria-pressed", String(x === b));
+      rexApply();
+    });
+  }
+  let rt = null;
+  rentFilterForm.addEventListener("input", () => { clearTimeout(rt); rt = setTimeout(rexApply, 150); });
+  rentFilterForm.addEventListener("change", (ev) => { if (ev.target.name !== "bedrooms") rexClearPresets(); });
+  rentFilterForm.addEventListener("reset", () => setTimeout(() => {
+    rex.period = "pcm"; rex.sort = "rent"; rex.order = "asc";
+    rexClearPresets();
+    if (rex.loaded) rexSetCuts();
+    rexApply();
+  }, 0));
+  rentFilterForm.addEventListener("submit", (ev) => { ev.preventDefault(); rexApply(); });
+  $("btn-rent-csv").addEventListener("click", () => {
+    const sort = rex.sort === "rent" ? "rent_" + rexBed() : rex.sort === "rent_change" ? "rent_change_pct_" + rexBed() : rex.sort;
+    window.location.href = "/web/explore-boroughs.csv?" + new URLSearchParams({ ...rexFilters(), sort, order: rex.order });
+  });
 
   $("btn-csv").addEventListener("click", () => {
     const params = new URLSearchParams({ ...filters(), sort: explore.sort, order: explore.order });

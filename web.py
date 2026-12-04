@@ -8,6 +8,8 @@ Free (rate limited per IP)
                                (all property types) + postcode location/ESG figures
   GET  /web/explore            Outward-code explorer rows
   GET  /web/explore.csv        CSV download of the explorer rows
+  GET  /web/explore-boroughs   Rent mode of "Find an area": one row per borough (ONS average rents +
+                               borough means of PTAL, crime and EPC), and /web/explore-boroughs.csv
   POST /web/rent-check         Rent Check: a rent vs the official ONS borough average (see rent_check.py)
   POST /web/tenant-pack.pdf    2-page Tenant Check Pack PDF for the same inputs
 
@@ -267,6 +269,14 @@ def feedback_url() -> str:
     return url if url.startswith("https://") else DEFAULT_FEEDBACK_URL
 
 
+def _rent_ready() -> bool:
+    return deps.store is not None and deps.store.loaded and rent_check.rents.loaded
+
+
+def _n_rent_boroughs() -> str:
+    return str(len(rent_check.borough_rows(deps.store)[0])) if _rent_ready() else "the"
+
+
 def render_app_html() -> str:
     info = (deps.store.build_info if deps.store else None) or {}
     through = info.get("transactions_through")
@@ -288,6 +298,7 @@ def render_app_html() -> str:
         "{{PRODUCT_NAME}}": str(cfg["product"]),
         "{{PRICE_LABEL}}": str(cfg["price_label"]),
         "{{DISCLAIMER}}": WEB_DISCLAIMER,
+        "{{N_RENT_BOROUGHS}}": _n_rent_boroughs(),
         "{{RENT_PERIOD}}": rent_check.rents.period_label() if rent_check.rents.loaded else "the latest month",
     }
     html = (STATIC_DIR / "app.html").read_text(encoding="utf-8")
@@ -395,6 +406,52 @@ def web_offer_pack(request: Request, body: OfferPackRequest):
     return Response(pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"',
                              "Cache-Control": "no-store", "X-Access-Mode": access.mode})
+
+
+def _require_rent_loaded() -> None:
+    _require_loaded()
+    if not rent_check.rents.loaded:
+        raise HTTPException(status_code=503, detail="Rent data not loaded yet. Please retry shortly.")
+
+
+@web_router.get("/web/explore-boroughs", summary="Web app: borough explorer for renters (rate limited)")
+def web_explore_boroughs(request: Request):
+    rate_limit(request)
+    _require_rent_loaded()
+    rows, excluded = rent_check.borough_rows(deps.store)
+    meta = rent_check.rents.meta
+    return {
+        "total": len(rows),
+        "rows": rows,
+        "excluded": excluded,
+        "bedrooms": list(rent_check.BENCH_KEYS),
+        "period": meta.get("period"),
+        "period_label": rent_check.rents.period_label(),
+        "statistic": meta.get("statistic"),
+        "source": meta.get("source"),
+    }
+
+
+@web_router.get("/web/explore-boroughs.csv", summary="Web app: borough explorer CSV download")
+def web_explore_boroughs_csv(
+    request: Request,
+    min_ptal: Optional[float] = None, max_crime: Optional[float] = None, min_epc: Optional[float] = None,
+    sort: str = "borough_name", order: str = "asc",
+):
+    rate_limit(request)
+    _require_rent_loaded()
+    rows = rent_check.filter_borough_rows(rent_check.borough_rows(deps.store)[0], min_ptal, max_crime, min_epc,
+                                          sort, order)
+    meta = rent_check.rents.meta
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=rent_check.BOROUGH_COLUMNS)
+    w.writeheader()
+    w.writerows(rows)
+    buf.write(f"\n# Rents: {meta.get('source')}, {meta.get('period')}, {meta.get('statistic')} (GBP per month)."
+              f"\n# Transport (PTAL), recorded crime and EPC: mean of the borough's postcodes."
+              f"\n# {rent_check.DISCLAIMER}\n# {meta.get('attribution')} {deps.attribution}\n")
+    return Response(buf.getvalue().encode("utf-8-sig"), media_type="text/csv",
+                    headers={"Content-Disposition": 'attachment; filename="london_borough_rents.csv"'})
 
 
 @web_router.post("/web/rent-check", summary="Web app: free Rent Check (rate limited)")

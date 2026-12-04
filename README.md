@@ -95,6 +95,14 @@ still returns everything else. The verdict bands are within ±10% = around avera
 above 25% = well above. The Buy result also shows a rough gross yield: the borough 2-bed average rent
 against the area's median price for a 70 m² home, before costs and tax.
 
+"Find an area" has the same Buy | Rent switch (one choice for both tabs). Buy is unchanged (outward
+codes). Rent compares the 32 boroughs that have an ONS figure: average rent for the chosen size (1 to 4+
+bedrooms), a rent budget with a `pcm | pw` switch, and transport, safety and energy chips. Boroughs over
+budget stay visible with a badge (within budget / up to 10% over / over) and are listed after those within
+it. Transport (PTAL), recorded crime and EPC are simple means over each borough's postcodes in the summary
+data, computed once per start-up from arrays already in memory. The City of London is left out with a note
+because ONS publishes no average rent for it.
+
 Refresh the rent data monthly (needs `requirements-build.txt`; ONSPD must already be in `data/raw_official/`):
 
 ```powershell
@@ -112,6 +120,7 @@ rent period under `rent_check`.
 | GET | `/app` (and `/` for browsers) | free | Web app |
 | GET | `/web/lookup`, `/web/explore`, `/web/explore.csv` | free, rate limited | Web app data |
 | POST | `/web/offer-pack.pdf` | £7.99 (free beta), rate limited | 3-page London Offer Pack PDF |
+| GET | `/web/explore-boroughs`, `/web/explore-boroughs.csv` | free, rate limited | Borough explorer for renters (ONS average rents + borough means) |
 | POST | `/web/rent-check`, `/web/tenant-pack.pdf` | free, rate limited | Rent Check data and 2-page Tenant Check Pack PDF |
 | POST | `/web/checkout` | when the paywall is on | Start a checkout with the configured payment provider |
 | GET | `/api/v1/london/sample` | free | Fixed sample for E20 1EJ |

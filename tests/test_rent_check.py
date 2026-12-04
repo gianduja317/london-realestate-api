@@ -175,3 +175,91 @@ def test_buy_lookup_has_rough_gross_yield(client):
     assert y["borough_name"] == "Newham" and y["bedrooms"] == "2" and y["home_m2"] == 70
     assert y["pct"] == pytest.approx(100 * y["monthly_rent_gbp"] * 12 / (d["median_price_per_sqm_3y_gbp"] * 70), abs=0.06)
     assert 1 < y["pct"] < 15
+
+
+# ---- "Find an area" in Rent mode: borough explorer -------------------------------
+BOROUGH_KEYS = {"borough_code", "borough_name", "rent_1", "rent_2", "rent_3", "rent_4plus",
+                "rent_change_pct_1", "rent_change_pct_2", "rent_change_pct_3", "rent_change_pct_4plus",
+                "ptal", "crime_per_year", "epc_efficiency", "n_postcodes"}
+
+
+def test_borough_explorer_rows(client):
+    r = client.get("/web/explore-boroughs")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["total"] == len(d["rows"]) == 32 and d["bedrooms"] == ["1", "2", "3", "4plus"]
+    assert [x["borough_name"] for x in d["excluded"]] == ["City of London"]    # no ONS rent: left out, with a reason
+    assert "no average rent" in d["excluded"][0]["reason"]
+    names = [x["borough_name"] for x in d["rows"]]
+    assert "City of London" not in names and names == sorted(names) and len(set(names)) == 32
+    for row in d["rows"]:
+        assert set(row) == BOROUGH_KEYS
+        assert 0 <= row["ptal"] <= 6.5 and 50 <= row["epc_efficiency"] <= 90 and row["crime_per_year"] > 0
+        assert row["n_postcodes"] > 1000
+        assert row["rent_1"] < row["rent_2"] < row["rent_3"] < row["rent_4plus"]
+    # rents are the ONS figures, not re-derived
+    csv_rents = {(x["borough_name"], x["bedrooms"]): x["mean_rent_gbp"]
+                 for x in csv.DictReader((ROOT / "data" / "london_rents.csv").open(encoding="utf-8"))}
+    for row in d["rows"]:
+        for k in ("1", "2", "3", "4plus"):
+            assert row[f"rent_{k}"] == int(float(csv_rents[(row["borough_name"], k)]))
+    assert sum(x["n_postcodes"] for x in d["rows"]) > 110_000      # nearly every summary postcode is mapped
+
+
+def test_borough_means_match_an_independent_calculation(client):
+    """Newham's transport / crime / EPC = plain mean over its unit postcodes in the summary data."""
+    import math
+
+    import main
+    import rent_check
+
+    rows = {x["borough_name"]: x for x in client.get("/web/explore-boroughs").json()["rows"]}
+    rs, st = rent_check.rents, main.store
+    vals = {"ptal_mean": [], "crime_total_mean": [], "epc_current_eff_mean": []}
+    n = 0
+    for pc in st.index["postcode"]:
+        b = rs.borough_for(pc, pc[:-3], "full")
+        if b and b["match"] == "postcode" and b["name"] == "Newham":
+            n += 1
+            rec = st.get("postcode", pc)
+            for col in vals:
+                if rec[col] is not None and not math.isnan(rec[col]):
+                    vals[col].append(rec[col])
+    newham = rows["Newham"]
+    assert newham["n_postcodes"] == n
+    assert newham["ptal"] == pytest.approx(sum(vals["ptal_mean"]) / len(vals["ptal_mean"]), abs=0.006)
+    assert newham["epc_efficiency"] == pytest.approx(
+        sum(vals["epc_current_eff_mean"]) / len(vals["epc_current_eff_mean"]), abs=0.06)
+    assert newham["crime_per_year"] == pytest.approx(
+        sum(vals["crime_total_mean"]) / len(vals["crime_total_mean"]), abs=0.51)
+
+
+def test_borough_explorer_csv(client):
+    r = client.get("/web/explore-boroughs.csv", params={"min_ptal": 4, "sort": "rent_2", "order": "asc"})
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    assert "london_borough_rents.csv" in r.headers["content-disposition"]
+    text = r.content.decode("utf-8-sig")
+    data = [line for line in text.splitlines() if line and not line.startswith("#")]
+    rows = list(csv.DictReader(data))
+    assert 3 <= len(rows) < 32 and all(float(x["ptal"]) >= 4 for x in rows)
+    rents = [int(x["rent_2"]) for x in rows]
+    assert rents == sorted(rents)
+    assert "Office for National Statistics" in text and "Open Government Licence v3.0" in text
+    assert client.get("/web/explore-boroughs.csv", params={"sort": "nonsense"}).status_code == 200
+
+
+def test_borough_explorer_is_free_and_buy_explorer_is_unchanged(client):
+    import main
+    assert not any("explore" in p for p in main.PAID_PATHS)          # free with x402 enabled
+    d = client.get("/web/explore").json()                            # Buy mode: still 249 outward codes
+    assert len(d["rows"]) == 249 and "outward_code" in d["rows"][0] and "borough_name" not in d["rows"][0]
+
+
+def test_app_has_rent_mode_on_find_an_area(client):
+    html = client.get("/app").text
+    assert "compare 32 London boroughs side by side" in html
+    assert "compare 249 London areas side by side" in html           # Buy copy untouched
+    for marker in ('id="xmode-rent"', 'id="rent-filter-form"', 'data-xperiod="pw"', 'name="bedrooms"',
+                   'id="rent-explore-body"', 'data-rpreset="commute"'):
+        assert marker in html, marker
+    assert "{{" not in html

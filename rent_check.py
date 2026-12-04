@@ -394,6 +394,86 @@ def gross_yield(store, outward: str, rs: Optional[RentStore] = None) -> Optional
 
 
 # ---------------------------------------------------------------------------
+# Borough explorer ("Find an area" in Rent mode)
+# ---------------------------------------------------------------------------
+BOROUGH_METRICS = {"ptal": ("ptal_mean", 2), "crime_per_year": ("crime_total_mean", 0),
+                   "epc_efficiency": ("epc_current_eff_mean", 1)}
+_borough_cache: Dict[str, Any] = {"key": None, "rows": [], "excluded": []}
+
+
+def borough_rows(store, rs: Optional[RentStore] = None) -> tuple:
+    """(rows, excluded): one row per borough that has an ONS rent, plus the boroughs left out.
+
+    Transport, crime and EPC are simple (unweighted) means over the borough's unit postcodes in the
+    summary data, i.e. postcodes with at least one recorded sale. Weighting by sales would tilt each
+    borough towards its new-build areas. Computed once per data load from arrays already in memory.
+    """
+    rs = rs or rents
+    key = (id(store.scorer), id(rs._pc_keys))
+    if _borough_cache["key"] == key:
+        return _borough_cache["rows"], _borough_cache["excluded"]
+
+    idx = store.index.get("postcode", {})
+    keys = np.array([k.ljust(7) for k in idx], dtype="S7")
+    rows_i = np.fromiter(idx.values(), dtype=np.int64, count=len(idx))
+    pos = np.searchsorted(rs._pc_keys, keys)
+    pos[pos >= len(rs._pc_keys)] = 0
+    hit = rs._pc_keys[pos] == keys if len(keys) else np.zeros(0, dtype=bool)
+    b = rs._pc_codes[pos].astype(np.int64)
+    n_codes = len(rs._codes)
+    means: Dict[str, np.ndarray] = {}
+    for name, (col, _) in BOROUGH_METRICS.items():
+        v = store.columns[col][rows_i].astype(np.float64)
+        ok = hit & ~np.isnan(v)
+        total = np.bincount(b[ok], weights=v[ok], minlength=n_codes)
+        count = np.bincount(b[ok], minlength=n_codes)
+        means[name] = np.where(count > 0, total / np.maximum(count, 1), np.nan)
+    n_pc = np.bincount(b[hit], minlength=n_codes)
+
+    rows, excluded = [], []
+    for i, code in enumerate(rs._codes):
+        name = rs.boroughs.get(code, {}).get("name", code)
+        if all(rs.mean(code, k) is None for k in BENCH_KEYS):
+            excluded.append({"borough_code": code, "borough_name": name,
+                             "reason": "ONS publishes no average rent for this borough."})
+            continue
+        row: Dict[str, Any] = {"borough_code": code, "borough_name": name}
+        for k in BENCH_KEYS:
+            cell = rs.rents.get(code, {}).get(k) or {}
+            row[f"rent_{k}"] = None if cell.get("mean") is None else int(cell["mean"])
+            row[f"rent_change_pct_{k}"] = cell.get("annual_change_pct")
+        for metric, (_, nd) in BOROUGH_METRICS.items():
+            v = float(means[metric][i])
+            row[metric] = None if math.isnan(v) else (int(round(v)) if nd == 0 else round(v, nd))
+        row["n_postcodes"] = int(n_pc[i])
+        rows.append(row)
+    rows.sort(key=lambda r: r["borough_name"])
+    excluded.sort(key=lambda r: r["borough_name"])
+    _borough_cache.update(key=key, rows=rows, excluded=excluded)
+    return rows, excluded
+
+
+BOROUGH_COLUMNS = (["borough_code", "borough_name"] + [f"rent_{k}" for k in BENCH_KEYS]
+                   + [f"rent_change_pct_{k}" for k in BENCH_KEYS] + list(BOROUGH_METRICS) + ["n_postcodes"])
+BOROUGH_SORT_KEYS = set(BOROUGH_COLUMNS) - {"borough_code"}
+
+
+def filter_borough_rows(rows: List[dict], min_ptal=None, max_crime=None, min_epc=None,
+                        sort: str = "borough_name", order: str = "asc") -> List[dict]:
+    def ok(r):
+        return ((min_ptal is None or (r["ptal"] is not None and r["ptal"] >= min_ptal))
+                and (max_crime is None or (r["crime_per_year"] is not None and r["crime_per_year"] <= max_crime))
+                and (min_epc is None or (r["epc_efficiency"] is not None and r["epc_efficiency"] >= min_epc)))
+
+    out = [r for r in rows if ok(r)]
+    if sort in BOROUGH_SORT_KEYS:
+        present = [r for r in out if r[sort] is not None]
+        missing = [r for r in out if r[sort] is None]       # no figure: always last
+        out = sorted(present, key=lambda r: (r[sort], r["borough_name"]), reverse=order == "desc") + missing
+    return out
+
+
+# ---------------------------------------------------------------------------
 # PDF: 2-page Tenant Check Pack (same look as the Offer Pack)
 # ---------------------------------------------------------------------------
 VERDICT_COLOUR = {"below": (21, 128, 61), "around": TEAL, "above": AMBER, "well_above": (185, 28, 28)}
