@@ -35,6 +35,8 @@ def test_app_route_offers_free_beta_offer_pack(client):
     assert "postcode areas (e.g. E15, SW11) with 20+ sales since 2024" in r.text
     # explorer filters are plain-English chips; their names match the /web/explore.csv parameters
     assert 'data-preset="commute"' in r.text
+    assert 'id="r-summary"' in r.text and "Good news" in r.text and "Worth checking" in r.text
+    assert "Composite score" not in r.text and "London pct" not in r.text
     for name in ("max_price", "min_ptal", "min_epc", "max_crime", "min_cagr"):
         assert f'name="{name}"' in r.text, name
     assert "Min PTAL" not in r.text and "Min 5Y CAGR" not in r.text
@@ -60,6 +62,11 @@ def test_lookup_is_area_level_only(client):
               "epc_efficiency", "crime_per_year", "imd_rank", "imd_decile"):
         assert k in d
     assert 1 <= d["imd_decile"] <= 10
+    # plain-English comparisons: 0-100 scores against the rest of London
+    ls = d["london_scores"]
+    for k in ("transport", "safety", "energy", "growth", "cheaper_than_pct_of_areas"):
+        assert ls[k] is None or 0 <= ls[k] <= 100, k
+    assert ls["n_areas"] == 249
     # market figures are the outward code's (all property types), identical for any postcode in E15
     other = client.get("/web/lookup", params={"postcode": "E15"}).json()
     assert other["median_price_per_sqm_3y_gbp"] == d["median_price_per_sqm_3y_gbp"]

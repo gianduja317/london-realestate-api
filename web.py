@@ -157,10 +157,33 @@ def lookup_summary(postcode: str) -> dict:
         "imd_rank": None if imd is None else int(round(imd)),
         "imd_decile": imd_decile(imd),
         "pm25_ug_m3": e.get("pm25_ug_m3"),
+        # 0-100: share of London postcodes this place does better than (same scale as the Offer Pack bars)
+        "london_scores": _london_scores(e, out),
         "windows": {"recent": info.get("window_recent_3y"), "cagr_start": info.get("window_cagr_start"),
                     "cagr_end": info.get("window_cagr_end")},
         "data_through": info.get("transactions_through"),
         "disclaimer": WEB_DISCLAIMER,
+    }
+
+
+def _london_scores(e: dict, out: dict) -> dict:
+    sc = deps.store.scorer
+
+    def score(col, v):
+        r = sc.metric_score(col, v) if v is not None else None
+        return None if r is None else round(r)
+
+    price = out.get("priceper_median_3y")
+    areas = [r["median_price_per_sqm"] for r in explorer_rows() if r["median_price_per_sqm"] is not None]
+    cheaper = (round(100 * sum(1 for x in areas if x > price) / len(areas))
+               if price is not None and areas else None)
+    return {
+        "transport": score("ptal_mean", e.get("ptal")),
+        "safety": score("crime_total_mean", e.get("crime_total")),
+        "energy": score("epc_current_eff_mean", e.get("epc_current_efficiency_mean")),
+        "growth": score("cagr_5y_pct", out.get("cagr_5y_pct")),
+        "cheaper_than_pct_of_areas": cheaper,
+        "n_areas": len(areas),
     }
 
 

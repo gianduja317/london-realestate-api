@@ -161,9 +161,20 @@
         <h2 class="font-serif text-3xl font-semibold tracking-tight text-navy"><span id="r-postcode"></span> <span class="font-sans text-xl font-normal text-slate-300">·</span> <span id="r-outward" class="font-sans text-lg font-normal text-slate-500"></span></h2>
         <p id="r-basis" class="max-w-xl text-xs leading-relaxed text-slate-500"></p>
       </div>
-      <h3 class="eyebrow mt-8">Area market · all property types</h3>
-      <div id="cards-market" class="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4"></div>
-      <h3 class="eyebrow mt-8">Location &amp; ESG</h3>
+      <p id="r-summary" class="mt-5 max-w-3xl font-serif text-[1.35rem] leading-snug text-navy sm:text-2xl"></p>
+      <div class="mt-6 grid gap-4 md:grid-cols-2">
+        <div class="card border-l-4 border-l-teal-700 p-5">
+          <h3 class="eyebrow text-teal-800">Good news</h3>
+          <ul id="r-pros" class="mt-3 space-y-2.5 text-[15px] leading-snug text-slate-700"></ul>
+        </div>
+        <div class="card border-l-4 border-l-amber-500 p-5">
+          <h3 class="eyebrow text-amber-800">Worth checking</h3>
+          <ul id="r-cons" class="mt-3 space-y-2.5 text-[15px] leading-snug text-slate-700"></ul>
+        </div>
+      </div>
+      <h3 class="eyebrow mt-10">Prices in this area</h3>
+      <div id="cards-market" class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3"></div>
+      <h3 class="eyebrow mt-8">Living here</h3>
       <div id="cards-esg" class="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4"></div>
 
       <!-- Offer Pack: the paid figures are only ever inside the PDF, never on this page -->
@@ -398,13 +409,16 @@
 
   // ---------------- tab 1: free area check ----------------
   let last = null;
-  function card(label, value, note) {
-    const c = el("div", "card p-4 sm:p-5");
+  // plain-English result card: label, badge, big value, one-line note
+  function card(label, badge, value, note) {
+    const c = el("div", "card flex flex-col p-4 sm:p-5");
     c.append(el("p", "text-[13px] font-medium text-slate-500", label));
-    c.append(el("p", "num mt-2 font-serif text-2xl sm:text-[1.75rem] font-semibold leading-none text-navy", value));
-    if (note) c.append(el("p", "mt-2 text-xs leading-snug text-slate-500", note));
+    if (badge) c.append(el("span", "mt-2 inline-flex w-fit rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset " + TONE[badge[1]], badge[0]));
+    c.append(el("p", "num mt-2 font-serif text-[1.6rem] font-semibold leading-tight text-navy", value));
+    if (note) c.append(el("p", "mt-1.5 text-xs leading-snug text-slate-500", note));
     return c;
   }
+
 
   $("check-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
@@ -423,22 +437,86 @@
     } finally { $("btn-check").disabled = false; }
   });
 
+  const HOME_M2 = 70;   // "a 2-bed flat" for the rough total on the free page
+  const roughTotal = (v) => v >= 1e6 ? "£" + (v / 1e6).toFixed(1) + "m" : "£" + Math.round(v / 1000).toLocaleString("en-GB") + "k";
+  const rankText = (ch) => ch == null ? "" : ch <= 2 ? " · among London's most expensive areas"
+                         : ch >= 98 ? " · among London's cheapest areas" : ch >= 50 ? " · cheaper than " + ch + "% of London areas"
+                                                      : " · pricier than " + (100 - ch) + "% of London areas";
+  function describe(d) {
+    const ls = d.london_scores || {}, cs = d.windows && d.windows.cagr_start, sinceYear = cs ? String(Array.isArray(cs) ? cs[0] : cs) : "5 years ago";
+    const fromYear = d.windows && d.windows.recent ? d.windows.recent[0] : "";
+    const v = {};
+    // price
+    const ch = ls.cheaper_than_pct_of_areas;
+    v.price = ch == null ? null : ch >= 67 ? ["Cheaper than most", "good", "one of London's more affordable areas"]
+            : ch >= 33 ? ["Mid-priced", "mid", "mid-priced for London"] : ["Pricier than most", "low", "one of London's pricier areas"];
+    // trend
+    const g = d.cagr_5y_pct;
+    v.trend = g == null ? null : g >= 1 ? ["Rising", "good"] : g >= 0 ? ["Steady", "mid"] : ["Cooling", "low"];
+    // sales evidence
+    const n = d.transactions_3y || 0;
+    v.data = n >= 200 ? ["Plenty of data", "good"] : n >= 50 ? ["Some data", "mid"] : ["Limited data", "low"];
+    // transport (TfL bands)
+    const p = d.ptal;
+    v.transport = p == null ? null : p >= 5 ? ["Excellent", "good"] : p >= 4 ? ["Good", "good"] : p >= 3 ? ["Fair", "mid"] : ["Limited", "low"];
+    // safety / energy: share of London postcodes this place does better than
+    const sf = ls.safety;
+    v.safety = sf == null ? null : sf >= 67 ? ["Lower recorded crime", "good"] : sf >= 33 ? ["Average", "mid"] : ["Higher recorded crime", "low"];
+    const en = ls.energy, e = d.epc_efficiency;
+    v.energy = en == null ? null : (e >= 69 || en >= 67) ? ["Efficient homes", "good"] : en >= 33 ? ["Average", "mid"] : ["Less efficient", "low"];
+    const dec = d.imd_decile;
+    v.hood = dec == null ? null : dec >= 8 ? ["Lower deprivation", "good"] : dec >= 4 ? ["Average", "mid"] : ["Higher deprivation", "mid"];
+
+    const pros = [], cons = [], good = [], bad = [];
+    if (v.transport && v.transport[1] === "good") { pros.push(v.transport[0] + " public transport (TfL score " + num(p, 1) + " of 6.5)"); good.push(v.transport[0].toLowerCase() + " transport links"); }
+    if (v.transport && v.transport[1] === "low") { cons.push("Limited public transport (TfL score " + num(p, 1) + " of 6.5), so check the commute"); bad.push("limited public transport"); }
+    if (v.safety && v.safety[1] === "good") { pros.push("Less recorded crime than " + sf + "% of London postcodes"); good.push("lower recorded crime than most"); }
+    if (v.safety && v.safety[1] === "low") { cons.push("More recorded crime than " + (100 - sf) + "% of London postcodes (busy areas count visitors too)"); bad.push("more recorded crime than most"); }
+    if (v.energy && v.energy[1] === "good") { pros.push("Homes more energy-efficient than " + en + "% of London postcodes"); good.push("energy-efficient homes"); }
+    if (v.energy && v.energy[1] === "low") { cons.push("Homes less energy-efficient than most of London, so ask about bills and the EPC"); bad.push("less energy-efficient homes"); }
+    if (v.trend && v.trend[1] === "good") { pros.push("Prices up " + Math.abs(g).toFixed(1) + "% a year since " + sinceYear); good.push("rising prices"); }
+    if (v.trend && v.trend[1] === "low") { cons.push("Prices down " + Math.abs(g).toFixed(1) + "% a year since " + sinceYear + ", so there may be room to negotiate"); bad.push("prices have cooled since " + sinceYear); }
+    if (v.data[1] === "good") pros.push("Plenty of recent sales (" + n.toLocaleString("en-GB") + " since " + fromYear + "), so these figures are reliable");
+    if (v.data[1] === "low") cons.push("Only " + n.toLocaleString("en-GB") + " sales since " + fromYear + ", so treat the figures as a rough guide");
+
+    const join = (a) => a.length <= 1 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
+    let sentence = d.outward_code + " is " + (v.price ? v.price[2] : "a London area");
+    if (good.length) sentence += ", with " + join(good.slice(0, 3));
+    if (bad.length) sentence += (good.length ? ", but " : ", though ") + join(bad.slice(0, 2));
+    return { v, pros, cons, sentence: sentence + "." };
+  }
+
+  function fillList(id, items, empty) {
+    const ul = $(id); ul.replaceChildren();
+    for (const t of items.length ? items : [empty]) {
+      const li = el("li", "flex gap-2.5");
+      li.append(el("span", "mt-[7px] h-1.5 w-1.5 flex-none rounded-full " + (id === "r-pros" ? "bg-teal-700" : "bg-amber-500")), el("span", "", t));
+      ul.append(li);
+    }
+  }
+
   function renderResult(d) {
     $("r-postcode").textContent = d.postcode;
-    $("r-outward").textContent = "outward code " + d.outward_code;
-    $("r-basis").textContent = "Market figures: " + d.outward_code + " outward code, all property types. Location figures: " +
-      (d.location_level === "postcode" ? "this postcode." : d.outward_code + " outward code.");
-    const w = d.windows && d.windows.recent ? d.windows.recent.join("–") : "";
+    $("r-outward").textContent = d.outward_code + " area";
+    $("r-basis").textContent = "Prices: whole " + d.outward_code + " area, all property types. Living here: " +
+      (d.location_level === "postcode" ? "this postcode's local area." : "the " + d.outward_code + " area.");
+    const { v, pros, cons, sentence } = describe(d);
+    $("r-summary").textContent = sentence;
+    fillList("r-pros", pros, "Nothing stands out above the London average.");
+    fillList("r-cons", cons, "Nothing stands out below the London average.");
+    const fromYear = d.windows && d.windows.recent ? d.windows.recent[0] : "";
+    const ls = d.london_scores || {}, mid = d.median_price_per_sqm_3y_gbp;
     const m = $("cards-market"); m.replaceChildren();
-    m.append(card("Median £/m² (" + w + ")", gbp(d.median_price_per_sqm_3y_gbp), d.outward_code + " · all types"));
-    m.append(card("Priced sales (" + w + ")", (d.transactions_3y || 0).toLocaleString("en-GB"), d.outward_code + " outward code"));
-    m.append(card("5-year CAGR", pct(d.cagr_5y_pct), "median £/m², annualised"));
-    m.append(card("Composite score", d.composite_score == null ? "—" : num(d.composite_score), d.grade ? "grade " + d.grade + " · London pct " + num(d.london_percentile) : "0–100"));
+    m.append(card("Typical price", v.price, mid == null ? "—" : gbp(mid) + "/m²",
+                  mid == null ? "" : "≈ " + roughTotal(mid * HOME_M2) + " for a 2-bed flat (" + HOME_M2 + " m²)" + rankText(ls.cheaper_than_pct_of_areas)));
+    m.append(card("Price trend", v.trend, d.cagr_5y_pct == null ? "—" : pct(d.cagr_5y_pct, 1) + " a year", "Average yearly change over the past 5 years"));
+    m.append(card("Sales data", v.data, (d.transactions_3y || 0).toLocaleString("en-GB") + " sales", "Recorded since " + fromYear + ", all property types"));
     const g = $("cards-esg"); g.replaceChildren();
-    g.append(card("TfL PTAL", num(d.ptal, 2), "0 (worst) – 6.5 (best)"));
-    g.append(card("EPC efficiency", num(d.epc_efficiency), "mean of latest certificates"));
-    g.append(card("Annual crime", d.crime_per_year == null ? "—" : Math.round(d.crime_per_year).toLocaleString("en-GB"), "recorded crimes / yr, local area"));
-    g.append(card("IoD2025", d.imd_decile ? "Decile " + d.imd_decile : "—", d.imd_rank ? "rank " + d.imd_rank.toLocaleString("en-GB") + " · 1 = most deprived" : ""));
+    g.append(card("Transport", v.transport, d.ptal == null ? "—" : num(d.ptal, 1) + " / 6.5", "TfL public transport score"));
+    g.append(card("Safety", v.safety, d.crime_per_year == null ? "—" : Math.round(d.crime_per_year).toLocaleString("en-GB") + " a year",
+                  "Recorded crimes nearby. Busy areas count visitors too"));
+    g.append(card("Energy", v.energy, d.epc_efficiency == null ? "—" : num(d.epc_efficiency, 0) + " / 100", "Average EPC score of local homes (69+ ≈ C)"));
+    g.append(card("Neighbourhood", v.hood, d.imd_decile ? d.imd_decile + " / 10" : "—", "England deprivation index 2025 (10 = least deprived)"));
     const isOutward = d.match_level === "outward";
     $("offer-outward-note").classList.toggle("hidden", !isOutward);
     $("offer-form").classList.toggle("hidden", isOutward);
