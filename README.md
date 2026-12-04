@@ -21,7 +21,8 @@ london-realestate-api/
 ├── static/               # app.html + DejaVu Sans fonts for the PDF
 ├── scoring.py            # deterministic scoring engine (0-100, London-wide percentile)
 ├── LONDON_BOROUGH_RANKINGS.md # outward-code market, growth and ESG score tables
-├── requirements.txt
+├── requirements.txt      # what the app needs, as version ranges; applies constraints.txt
+├── constraints.txt       # exact version of every installed package (written by scripts/update_constraints.py)
 ├── requirements-build.txt # offline data build only (pandas, scipy, openpyxl)
 ├── render.yaml           # Render.com Blueprint (free tier)
 ├── README.md
@@ -312,6 +313,26 @@ Open `http://127.0.0.1:8000/docs`, `http://127.0.0.1:8000/llms.txt` and
 
 Free instances sleep after inactivity; the first request after sleep can take 30-60 seconds.
 Measured memory use is about 210-265 MB for ~190k postcodes, within the 512 MB free instance.
+
+### Package versions are pinned
+
+Every deploy runs `pip install -r requirements.txt`. That file applies `constraints.txt`, which lists the exact
+version of every package (including `uvloop`, which only the Linux server installs), so a deploy
+installs the same tested set each time. Without the pins a deploy installs whatever was released that day:
+on 4 December 2026 a new `opentelemetry-api` release made every request fail, and the deploy never went live.
+
+Packages therefore do not update by themselves, security fixes included. To move to newer versions, on the
+Python version Render uses (3.12):
+
+```powershell
+python scripts\update_constraints.py
+python -m venv .venv-check
+.\.venv-check\Scripts\pip install -r requirements.txt pytest
+.\.venv-check\Scripts\python -m pytest -q
+```
+
+Commit `constraints.txt` only if the tests pass. If a deploy does not go live (`/health` still shows the old
+`commit`), Render kept the previous version running; `git revert` the change to `constraints.txt` and push.
 
 ## Rebuilding the dataset from official UK open data
 

@@ -3,6 +3,7 @@ data/raw_official/
 # Local environments and caches
 .venv/
 .venv-build/
+.venv-check/
 __pycache__/
 *.pyc
 .pytest_cache/

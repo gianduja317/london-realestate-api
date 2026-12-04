@@ -1,4 +1,8 @@
 # London Real Estate & ESG Risk Scoring API
+# This file says what the app needs, as version ranges. constraints.txt holds the exact version of every
+# package (written by scripts/update_constraints.py), so each deploy installs the same tested set.
+-c constraints.txt
+
 # Web server
 fastapi>=0.162,<1.0
 uvicorn>=0.29
