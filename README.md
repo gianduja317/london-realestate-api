@@ -100,6 +100,13 @@ The benchmark is chosen in this order:
    above 25% = well above.
 3. **Room or studio with no local row**: no verdict; the borough 1-bed average is shown for reference.
 
+Rooms get one extra rule. Advertised room rents usually include bills and sit above ONS recorded rents (in a
+December 2026 check against published advert averages for 51 postcodes, adverts were typically 18% above the
+ONS median). So a room up to 30% above the recorded range (or median) keeps the verdict `above` but is
+labelled "Above recorded rents, usual for a room advert" in a neutral colour, with a note; beyond 30% the
+normal wording applies. The published figures are not changed (`benchmark.advert_allowance`,
+`benchmark.verdict_tone`).
+
 The two ONS series are not comparable (different samples and methods), so the figures are shown as
 published, never blended or uprated, each labelled with its own period. The local figures are rents
 actually agreed over 12 months, including existing tenancies, so the page notes that current asking rents

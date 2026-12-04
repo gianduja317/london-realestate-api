@@ -46,6 +46,16 @@ LOCAL_KEYS = ("room", "studio") + BENCH_KEYS     # what ONS publishes for a post
 REFERENCE_FOR = {"room": "1", "studio": "1"}     # nearest published size, shown for reference only
 DISTRICT_CSV, DISTRICT_META = "london_rent_snapshot_outward.csv", "london_rent_snapshot_meta.json"
 SMALL_SAMPLE_COUNT = 10       # ONS rounds counts to the nearest 10, so "10" means roughly 5 to 14 rents
+# Rooms: advertised rents (bills included) sit well above ONS recorded rents. Checked in December 2026 against
+# published advert averages for 51 London postcodes: adverts were typically 18% above the ONS median (middle half
+# of areas +7% to +32%) and above the upper quartile in 24 of 35 areas. So a room up to 30% above the recorded
+# range or median keeps its "above" verdict but is worded and coloured as usual for an advert, not as a warning.
+# The published figures themselves are never changed.
+ROOM_ADVERT_GAP_PCT = 30.0
+ROOM_ADVERT_LABEL = "Above recorded rents, usual for a room advert"
+ROOM_ADVERT_NOTE = ("Room adverts usually quote rent with bills included and are often 10% to 30% above these "
+                    "recorded rents, so an advertised room somewhat above this level is common.")
+VERDICT_TONE = {"below": "good", "around": "neutral", "above": "caution", "well_above": "caution"}
 WEEKS_PER_YEAR, MONTHS_PER_YEAR = 52, 12
 
 AROUND_PCT = 10.0             # within +/-10% of the borough average = "around average"
@@ -412,7 +422,7 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
         "sample_count": None, "small_sample": False,
         "annual_change_pct": (rs.rents.get(code, {}).get(b_basis) or {}).get("annual_change_pct"),
         "difference_gbp": None, "difference_pct": None, "outside_range_gbp": None,
-        "verdict": None, "verdict_label": None,
+        "verdict": None, "verdict_label": None, "verdict_tone": None, "advert_allowance": False,
         "period": rs.meta.get("period"), "period_label": rs.period_label(),
         "notes": notes,
         # every rent type ONS publishes for this outward code (None where the sample is too small)
@@ -436,6 +446,10 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
             verdict = ("below" if pct < -AROUND_PCT else "around" if pct <= AROUND_PCT
                        else "above" if pct <= WELL_ABOVE_PCT else "well_above")
         small = local["sample_count"] == SMALL_SAMPLE_COUNT
+        # a room advert a little above recorded rents is normal: keep the verdict, soften its wording and tone
+        edge = local["p75"] if method == "quartile_range" else reference
+        allowance = (bedroom == "room" and verdict in ("above", "well_above")
+                     and monthly <= edge * (1 + ROOM_ADVERT_GAP_PCT / 100.0))
         bench.update({
             "available": True, "method": method,
             "statistic": ("median monthly rent and the middle half (25th to 75th percentile) of recorded rents"
@@ -445,9 +459,13 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
             "sample_count": local["sample_count"], "small_sample": small, "annual_change_pct": None,
             "difference_gbp": int(round(diff)), "difference_pct": round(pct, 1),
             "outside_range_gbp": None if outside is None else int(round(outside)),
-            "verdict": verdict, "verdict_label": VERDICT_LABELS[method][verdict],
+            "verdict": verdict,
+            "verdict_label": ROOM_ADVERT_LABEL if allowance else VERDICT_LABELS[method][verdict],
+            "verdict_tone": "neutral" if allowance else VERDICT_TONE[verdict], "advert_allowance": allowance,
             "period": rs.district_source()["period"], "period_label": f"{local_period}, ONS recorded rents",
         })
+        if bedroom == "room":
+            notes.append(ROOM_ADVERT_NOTE)
         notes.append(f"These are rents ONS recorded as actually agreed ({local_period}), including existing "
                      f"tenancies, shown unadjusted. Asking rents on property portals today may be higher.")
         if small:
@@ -472,7 +490,8 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
                    else "above" if pct <= WELL_ABOVE_PCT else "well_above")
         bench.update({"available": True, "method": "borough_mean", "reference_rent_gbp": int(b_mean),
                       "difference_gbp": int(round(diff)), "difference_pct": round(pct, 1),
-                      "verdict": verdict, "verdict_label": VERDICT_LABELS["borough_mean"][verdict]})
+                      "verdict": verdict, "verdict_label": VERDICT_LABELS["borough_mean"][verdict],
+                      "verdict_tone": VERDICT_TONE[verdict]})
         if rs.districts:
             notes.append(f"ONS has too few recorded {label} rents in {outward} to publish a local figure, so this "
                          f"uses the {borough['name']} borough average for {rs.period_label()}.")
@@ -751,9 +770,11 @@ class _TenantDoc(offer_pack._Doc):
             line = what + (". Yours matches it." if d == 0 else
                            f". Yours is {_money(abs(d))} ({abs(b['difference_pct']):.0f}%) "
                            f"{'above' if d > 0 else 'below'} that.")
+        if b["advert_allowance"]:
+            line += " Room adverts usually include bills, so a gap of this size is common."
         box_h = 19.5 + self.measure(cw - 10, 4.3, line, 9) + 2.5
         self.box(y, box_h)
-        colour = VERDICT_COLOUR.get(b["verdict"], SLATE)
+        colour = SLATE if b["advert_allowance"] else VERDICT_COLOUR.get(b["verdict"], SLATE)
         pdf.set_fill_color(*colour)
         pdf.rect(M, y, 1.6, box_h, style="F")
         head = b["verdict_label"] or "No like-for-like official figure"

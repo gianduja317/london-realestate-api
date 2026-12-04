@@ -804,6 +804,8 @@
 
   const VERDICT_TONE = { below: "good", around: "mid", above: "low", well_above: "low" };
   const VERDICT_EDGE = { good: "#0F766E", mid: "#94A3B8", low: "#F59E0B" };
+  const ADVERT_GAP = " Room adverts usually include bills, so a gap of this size is common.";
+  const TONE_OF = { good: "good", neutral: "mid", caution: "low" };   // the server decides the tone (see rent_check.py)
   const BED_LABEL = { "1": "1-bed", "2": "2-bed", "3": "3-bed", "4plus": "4+ bed" };
   const LOCAL_LABEL = { room: "Room", studio: "Studio", ...BED_LABEL };
   const LOCAL_ORDER = ["room", "studio", "1", "2", "3", "4plus"];   // explicit: object keys would put "1".."3" first
@@ -821,7 +823,7 @@
       : "Rents: " + bor.name + " borough average, " + b.period_label + " (ONS). Borough " + where + ".";
 
     // headline
-    const tone = b.available ? VERDICT_TONE[b.verdict] : "mid";
+    const tone = !b.available ? "mid" : b.verdict_tone ? TONE_OF[b.verdict_tone] : VERDICT_TONE[b.verdict];
     $("rr-headline").style.borderLeftColor = VERDICT_EDGE[tone];
     const badge = $("rr-badge");
     badge.className = "inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset " + TONE[tone];
@@ -831,15 +833,15 @@
     if (b.method === "quartile_range") {
       // typical range = the middle half of recorded rents (25th to 75th percentile)
       const out = b.outside_range_gbp;
-      $("rr-big").textContent = out === 0 ? "Inside the typical range" : gbp(Math.abs(out)) + " a month " + (out > 0 ? "above" : "below") + " the typical range";
+      $("rr-big").textContent = out === 0 ? "Inside the typical range" : gbp(Math.abs(out)) + " a month " + (out > 0 ? "above" : "below") + (b.advert_allowance ? " the recorded range" : " the typical range");
       $("rr-sentence").textContent = "Your rent is " + yours + ". The middle half of " + size + " rents in " + b.area_label + " are " +
         gbp(b.p25_rent_gbp) + " to " + gbp(b.p75_rent_gbp) + " a month (median " + gbp(b.median_rent_gbp) + "), from about " +
-        b.sample_count.toLocaleString("en-GB") + " rents recorded by ONS.";
+        b.sample_count.toLocaleString("en-GB") + " rents recorded by ONS." + (b.advert_allowance ? ADVERT_GAP : "");
     } else if (b.method === "median") {
       $("rr-big").textContent = diff === 0 ? "Right on the local median" : gbp(Math.abs(diff)) + " a month " + dir + " the local median";
       $("rr-sentence").textContent = "Your rent is " + yours + ". The median " + size + " rent in " + b.area_label + " is " + gbp(b.median_rent_gbp) +
         " a month" + (diff === 0 ? "." : ", so yours is " + Math.abs(b.difference_pct).toFixed(0) + "% " + dir + " it.") +
-        " ONS recorded about " + b.sample_count + " rents here, too few to publish a typical range.";
+        " ONS recorded about " + b.sample_count + " rents here, too few to publish a typical range." + (b.advert_allowance ? ADVERT_GAP : "");
     } else if (b.available) {
       $("rr-big").textContent = diff === 0 ? "Right on the average" : gbp(Math.abs(diff)) + " a month " + dir + " average";
       $("rr-sentence").textContent = "Your rent is " + yours + ". The average " + b.basis_label + " home in " + bor.name + " rents for " +

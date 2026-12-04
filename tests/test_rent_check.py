@@ -241,6 +241,49 @@ def test_room_with_a_local_figure_gets_a_verdict(client):
     assert not any("1-bed home" in w for w in d["warnings"])
 
 
+def test_room_just_above_recorded_rents_is_worded_as_usual_for_an_advert(client):
+    """Room adverts include bills and sit above recorded rents: up to 30% over keeps 'above' but is not a warning."""
+    row = snapshot()[("E14", "room")]
+    p25, p75 = int(row["p25_rent_pcm"]), int(row["p75_rent_pcm"])
+
+    def room(rent, code="E14"):
+        return post(client, {"postcode": code, "rent": rent, "bedroom_type": "room"}).json()["benchmark"]
+
+    b = room(p75 + 60)
+    assert b["verdict"] == "above" and b["advert_allowance"] is True and b["verdict_tone"] == "neutral"
+    assert b["verdict_label"] == "Above recorded rents, usual for a room advert"
+    assert (b["p25_rent_gbp"], b["p75_rent_gbp"], b["outside_range_gbp"]) == (p25, p75, 60)    # figures unchanged
+    assert any("bills included" in n for n in b["notes"])
+    edge = room(int(p75 * 1.30))                              # the allowance ends at 30% over the range
+    assert edge["advert_allowance"] is True and edge["verdict_tone"] == "neutral"
+    far = room(int(p75 * 1.30) + 5)
+    assert far["verdict"] == "above" and far["advert_allowance"] is False and far["verdict_tone"] == "caution"
+    assert far["verdict_label"] == "Above the typical local range"
+    inside = room(p75)
+    assert inside["verdict"] == "around" and inside["advert_allowance"] is False and inside["verdict_tone"] == "neutral"
+    assert any("bills included" in n for n in inside["notes"])            # the note is shown for every local room figure
+    low = room(p25 - 50)
+    assert low["verdict"] == "below" and low["verdict_tone"] == "good" and low["advert_allowance"] is False
+
+    # a room with a median but no quartiles: the allowance is measured from the median
+    m = snapshot()[("E2", "room")]
+    assert m["low_sample"] == "0" and m["p25_rent_pcm"] == ""
+    median = int(m["median_rent_pcm"])
+    soft = room(round(median * 1.28), "E2")
+    assert soft["method"] == "median" and soft["verdict"] == "well_above"
+    assert soft["advert_allowance"] is True and soft["verdict_tone"] == "neutral"
+    hard = room(round(median * 1.40), "E2")
+    assert hard["verdict"] == "well_above" and hard["advert_allowance"] is False
+    assert hard["verdict_label"] == "Well above the local median" and hard["verdict_tone"] == "caution"
+
+    # other rent types are untouched
+    one = post(client, {"postcode": "E3", "rent": 1900, "bedroom_type": "1"}).json()["benchmark"]
+    assert one["verdict"] == "above" and one["advert_allowance"] is False and one["verdict_tone"] == "caution"
+    assert one["verdict_label"] == "Above the typical local range" and not any("bills included" in n for n in one["notes"])
+    fallback = post(client, E20).json()["benchmark"]
+    assert fallback["verdict_tone"] == "neutral" and fallback["advert_allowance"] is False
+
+
 def test_room_without_a_local_figure_falls_back_to_reference_only(client):
     """E3 room: suppressed locally and not in the borough tables, so no verdict and an honest reason."""
     assert snapshot()[("E3", "room")]["low_sample"] == "1"
@@ -306,6 +349,7 @@ def test_app_still_works_without_the_snapshot_file(client, tmp_path):
     {"postcode": "E3 2AA", "rent": 1750, "bedroom_type": "1"},                          # quartile range
     {"postcode": "E3", "rent": 1500, "bedroom_type": "studio"},                         # median only, two notes
     {"postcode": "N1", "rent": 300, "bedroom_type": "room"},                            # two warnings
+    {"postcode": "E14", "rent": 1100, "bedroom_type": "room"},                          # room advert allowance
     {"postcode": "E20", "rent": 450, "rent_period": "pw", "bedroom_type": "3"},         # borough fallback, weekly
     {"postcode": "E3", "rent": 2400, "bedroom_type": "room"},                           # reference only + warning
     {"postcode": "EC3N 1BL", "rent": 2500, "bedroom_type": "1"},                        # no benchmark at all
