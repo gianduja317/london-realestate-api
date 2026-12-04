@@ -2,6 +2,11 @@
 # Web server
 fastapi>=0.162,<1.0
 uvicorn>=0.29
+# fastapi's built-in telemetry calls opentelemetry's get_logger() with positional arguments.
+# opentelemetry-api 1.46.0 (4 Dec 2026) made them keyword-only, so with it every request fails with a
+# TypeError and a new deploy never passes its health check. Hold both below 1.46 until fastapi supports it.
+opentelemetry-api>=1.45,<1.46
+opentelemetry-sdk>=1.45,<1.46
 
 # Data (no pandas needed)
 pyarrow>=15.0
