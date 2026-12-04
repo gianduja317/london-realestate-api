@@ -204,7 +204,7 @@ The middleware is the official `x402` Python SDK and is attached **only to the r
 | `X402_FACILITATOR_URL` | `https://x402.org/facilitator` | Facilitator endpoint |
 | `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET` | - | If set, the Coinbase CDP facilitator is used (requires `pip install cdp-sdk`) |
 | `X402_MAX_TIMEOUT_SECONDS` | `60` | Validity window of a payment authorisation |
-| `PUBLIC_BASE_URL` | Render's `RENDER_EXTERNAL_URL` | Public URL used in discovery documents |
+| `PUBLIC_BASE_URL` | Render's `RENDER_EXTERNAL_URL` | Public URL used in discovery documents and in link previews (`og:url`, `og:image`); without it the page uses the host being visited |
 | `RAPIDAPI_PROXY_SECRET` | - | Optional shared secret for RapidAPI proxy requests; configure as a Render dashboard secret (`sync: false`) |
 
 **Testnet vs mainnet.** The default `x402.org` facilitator is intended for Base Sepolia. For Base mainnet,

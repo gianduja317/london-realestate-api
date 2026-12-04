@@ -1,4 +1,6 @@
 """Free web app tests: /, /app, /web/lookup, /web/explore(.csv), rate limit, free/paid boundary."""
+import pytest
+
 HTML = {"Accept": "text/html,application/xhtml+xml"}
 
 # Anything that belongs to the paid Offer Pack must never reach the free page or free JSON.
@@ -9,7 +11,7 @@ PAID_MARKERS = ("pp_p25", "pp_p50", "pp_p75", "nb_p", "nb_confidence", "comparis
 def test_root_serves_app_to_browsers_and_json_to_api_clients(client):
     r = client.get("/", headers=HTML)
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
-    assert "London Property &amp; ESG Risk Checker" in r.text or "London Property & ESG Risk Checker" in r.text
+    assert "<title>London Property Intelligence — Free Buy &amp; Rent Checker</title>" in r.text
     # trust strip: live build counts, not hard-coded marketing numbers
     for text in ("Sold transactions", "671,447", "London postcodes", "112,996", "Official UK Gov Open Data"):
         assert text in r.text, text
@@ -131,3 +133,65 @@ def test_hero_image_served_but_template_is_not(client):
     assert r.content[:2] == bytes([0xFF, 0xD8]) and len(r.content) < 250_000
     assert "max-age" in r.headers["cache-control"]
     assert client.get("/static/app.html").status_code == 404
+
+
+# ---- title and link-preview metadata (Open Graph + Twitter Card) -------------------
+TITLE = "London Property Intelligence — Free Buy &amp; Rent Checker"
+DESCRIPTION = ("Check London asking prices &amp; rents against official UK Land Registry, ONS, EPC, crime &amp; TfL "
+               "data. Compare 249 areas or 32 boroughs and download a free PDF pack.")
+
+
+def _jpeg_size(data: bytes):
+    import struct
+    i = 2
+    while i < len(data):
+        marker, length = data[i + 1], struct.unpack(">H", data[i + 2:i + 4])[0]
+        if marker in (0xC0, 0xC1, 0xC2):
+            h, w = struct.unpack(">HH", data[i + 5:i + 9])
+            return w, h
+        i += 2 + length
+    raise AssertionError("no JPEG frame header")
+
+
+def test_share_metadata(client):
+    import re
+    for path in ("/app", "/"):
+        text = client.get(path, headers=HTML).text
+        assert f"<title>{TITLE}</title>" in text
+        for tag in (f'<meta property="og:title" content="{TITLE}">', f'<meta name="twitter:title" content="{TITLE}">',
+                    f'<meta name="description" content="{DESCRIPTION}">',
+                    f'<meta property="og:description" content="{DESCRIPTION}">',
+                    f'<meta name="twitter:description" content="{DESCRIPTION}">',
+                    '<meta name="twitter:card" content="summary_large_image">',
+                    '<meta property="og:type" content="website">',
+                    '<meta property="og:url" content="http://testserver/">',
+                    '<link rel="canonical" href="http://testserver/">'):
+            assert tag in text, tag
+        og = re.search(r'<meta property="og:image" content="([^"]+)">', text).group(1)
+        tw = re.search(r'<meta name="twitter:image" content="([^"]+)">', text).group(1)
+        assert og == tw == "http://testserver/static/hero-london.jpg"      # absolute, same host as the page
+
+    # the image the tags point to: served, a JPEG, under 1 MB, about 16:9, and the declared size is the real one
+    img = client.get("/static/hero-london.jpg")
+    assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg" and len(img.content) < 1_000_000
+    w, h = _jpeg_size(img.content)
+    assert w >= 1200 and h >= 630 and 1.7 <= w / h <= 1.95
+    assert f'<meta property="og:image:width" content="{w}">' in text
+    assert f'<meta property="og:image:height" content="{h}">' in text
+
+
+def test_share_urls_follow_public_base_url(client, monkeypatch):
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.test/")
+    text = client.get("/app").text
+    assert '<meta property="og:image" content="https://example.test/static/hero-london.jpg">' in text
+    assert '<meta property="og:url" content="https://example.test/">' in text
+    assert "testserver" not in text
+
+
+@pytest.mark.parametrize("ua", ["facebookexternalhit/1.1", "Twitterbot/1.0", "kakaotalk-scrap/1.0",
+                                "Mozilla/5.0 (compatible; redditbot/1.0)", "Slackbot-LinkExpanding 1.0"])
+def test_root_serves_preview_crawlers_the_page(client, ua):
+    r = client.get("/", headers={"User-Agent": ua, "Accept": "*/*"})
+    assert r.headers["content-type"].startswith("text/html") and 'property="og:image"' in r.text
+    # ordinary API clients are unaffected
+    assert client.get("/", headers={"User-Agent": "curl/8.5", "Accept": "*/*"}).json()["name"]

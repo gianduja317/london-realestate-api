@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import html
 import io
 import math
 import os
@@ -51,6 +52,34 @@ STATIC_DIR = BASE_DIR / "static"
 APP_TITLE = offer_pack.APP_TITLE
 WEB_DISCLAIMER = offer_pack.DISCLAIMER
 EXPLORER_MIN_TX = 20
+
+# Browser tab title and link-preview (Open Graph / Twitter Card) text
+PAGE_TITLE = "London Property Intelligence — Free Buy & Rent Checker"
+PAGE_DESCRIPTION = ("Check London asking prices & rents against official UK Land Registry, ONS, EPC, crime & TfL "
+                    "data. Compare 249 areas or 32 boroughs and download a free PDF pack.")
+SHARE_IMAGE_PATH = "/static/hero-london.jpg"
+SHARE_IMAGE_SIZE = (1920, 1072)          # pixels; checked against the file in tests
+SHARE_IMAGE_ALT = "The London skyline"
+# Link-preview fetchers usually send "Accept: */*", so "/" recognises them by user agent.
+SHARE_BOTS = ("facebookexternalhit", "facebot", "twitterbot", "kakaotalk-scrap", "kakaostory", "redditbot",
+              "slackbot", "linkedinbot", "discordbot", "whatsapp", "telegrambot", "skypeuripreview",
+              "pinterest", "line-poker", "googlebot", "bingbot")
+
+
+def wants_html(request: Request) -> bool:
+    """Browsers (Accept: text/html) and link-preview / search crawlers get the web app at "/"."""
+    if "text/html" in request.headers.get("accept", "").lower():
+        return True
+    ua = request.headers.get("user-agent", "").lower()
+    return any(bot in ua for bot in SHARE_BOTS)
+
+
+def share_base_url(request: Optional[Request]) -> str:
+    """Absolute origin for canonical / og:url / og:image: PUBLIC_BASE_URL, else the host being visited."""
+    url = os.getenv("PUBLIC_BASE_URL", "").strip()
+    if url.lower().startswith(("https://", "http://")):
+        return url.rstrip("/")
+    return str(request.base_url).rstrip("/") if request is not None else ""
 IMD_N_LSOA = offer_pack.IMD_N_LSOA  # English Indices of Deprivation 2025: number of LSOAs in England
 
 
@@ -277,13 +306,20 @@ def _n_rent_boroughs() -> str:
     return str(len(rent_check.borough_rows(deps.store)[0])) if _rent_ready() else "the"
 
 
-def render_app_html() -> str:
+def render_app_html(request: Optional[Request] = None) -> str:
+    base = share_base_url(request)
     info = (deps.store.build_info if deps.store else None) or {}
     through = info.get("transactions_through")
     month = dt.date.fromisoformat(through).strftime("%b %Y") if through else "2026"
     cfg = payments.public_config()
     subs = {
-        "{{APP_TITLE}}": APP_TITLE,
+        "{{PAGE_TITLE}}": html.escape(PAGE_TITLE),
+        "{{PAGE_DESCRIPTION}}": html.escape(PAGE_DESCRIPTION),
+        "{{CANONICAL_URL}}": html.escape(base + "/"),
+        "{{SHARE_IMAGE_URL}}": html.escape(base + SHARE_IMAGE_PATH),
+        "{{SHARE_IMAGE_WIDTH}}": str(SHARE_IMAGE_SIZE[0]),
+        "{{SHARE_IMAGE_HEIGHT}}": str(SHARE_IMAGE_SIZE[1]),
+        "{{SHARE_IMAGE_ALT}}": html.escape(SHARE_IMAGE_ALT),
         "{{DATA_MONTH}}": month,
         "{{N_SALES}}": f"{info.get('n_input_rows', 0):,}",
         "{{N_POSTCODES}}": f"{info.get('n_postcodes', 0):,}",
@@ -301,10 +337,10 @@ def render_app_html() -> str:
         "{{N_RENT_BOROUGHS}}": _n_rent_boroughs(),
         "{{RENT_PERIOD}}": rent_check.rents.period_label() if rent_check.rents.loaded else "the latest month",
     }
-    html = (STATIC_DIR / "app.html").read_text(encoding="utf-8")
+    page = (STATIC_DIR / "app.html").read_text(encoding="utf-8")
     for k, v in subs.items():
-        html = html.replace(k, v)
-    return html
+        page = page.replace(k, v)
+    return page
 
 
 HERO_IMAGE = STATIC_DIR / "hero-london.jpg"
@@ -318,8 +354,8 @@ def hero_image() -> FileResponse:
 
 
 @web_router.get("/app", response_class=HTMLResponse, summary="London Property & ESG Risk Checker web app")
-def web_app():
-    return HTMLResponse(render_app_html())
+def web_app(request: Request):
+    return HTMLResponse(render_app_html(request))
 
 
 @web_router.get("/web/lookup", summary="Web app: free area-level summary for a postcode (rate limited)")

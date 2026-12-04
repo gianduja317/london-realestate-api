@@ -899,9 +899,9 @@ install_x402(app)  # applies only to PAID_PATHS (score_router and rent_router)
 
 @app.get("/", include_in_schema=False)
 def root(request: Request):
-    """Browsers (Accept: text/html) get the web app; API clients keep getting the JSON index."""
-    if "text/html" in request.headers.get("accept", "").lower():
-        return HTMLResponse(web.render_app_html())
+    """Browsers and link-preview crawlers get the web app; API clients keep getting the JSON index."""
+    if web.wants_html(request):
+        return HTMLResponse(web.render_app_html(request))
     base = public_base_url(request)
     return {"name": SERVICE_NAME, "version": API_VERSION, "docs": f"{base}/docs",
             "health": f"{base}/health", "agent_card": f"{base}/.well-known/agent.json",
