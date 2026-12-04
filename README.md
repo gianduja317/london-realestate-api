@@ -142,12 +142,47 @@ page (pass its address with `--page`):
 It writes `data/london_rent_snapshot_outward.csv` and `data/london_rent_snapshot_meta.json` (about 90 KB;
 commit them). `GET /health` reports them under `rent_check.local_rents`.
 
+### London map
+
+The page and both PDFs draw their own outline map of London: the 33 boroughs and the tidal Thames. There are
+no map tiles and no map library, so nothing is requested from a third party until a visitor chooses to open
+Google Maps.
+
+| Where | What the map shows |
+|---|---|
+| Find an area, Buy | every postcode area as a dot; the first 5 in the table are numbered; tap a dot for its figures |
+| Find an area, Rent | boroughs coloured by average rent against the budget; tap a borough for its figures |
+| Rent Check and its PDF | the place searched, its borough, and the nearby boroughs with a lower average |
+| Buy result | the place searched |
+| Offer Pack PDF, page 2 | the home's area and the cheaper areas from the table, zoomed to fit them |
+
+- **Boroughs are shapes, postcode areas are dots.** Borough boundaries are open data; postcode-district
+  boundaries are not, so an area is marked at its centre (`lat` / `long` in `/web/explore` rows, and
+  `location` in `/web/lookup` and the rent-check response).
+- **Street detail is a link.** "Open E3 in Google Maps" and the `Map ↗` links in the tables carry only the
+  area code or borough name, never the full postcode typed into a form.
+- **The map is optional data.** Without `data/london_map.json` the page hides its map cards and the PDFs are
+  laid out as before. `GET /health` reports it under `london_map`.
+
+`data/london_map.json` (about 20 KB; commit it) is built offline from ONS "Local Authority Districts
+(May 2026) Boundaries UK BSC" (Open Government Licence v3.0). Those boundaries stop at mean high water, so the
+Thames is traced from the gap between the boroughs. Rebuild it when ONS publishes new boundaries (change
+`SERVICE` in the script to the new layer):
+
+```powershell
+.\.venv-build\Scripts\python scripts\build_london_map.py --refresh
+```
+
+The download is kept in the git-ignored `data/raw_official/boundaries/`. The script needs Pillow, which is
+already installed with fpdf2.
+
 ## Endpoints
 
 | Method | Path | Access | Purpose |
 |---|---|---|---|
 | GET | `/app` (and `/` for browsers) | free | Web app |
 | GET | `/web/lookup`, `/web/explore`, `/web/explore.csv` | free, rate limited | Web app data |
+| GET | `/web/london-map.json` | free | Outline map of London drawn by the page (boroughs and the Thames) |
 | POST | `/web/offer-pack.pdf` | £7.99 (free beta), rate limited | 3-page London Offer Pack PDF |
 | GET | `/web/explore-boroughs`, `/web/explore-boroughs.csv` | free, rate limited | Borough explorer for renters (ONS average rents + borough means) |
 | POST | `/web/rent-check`, `/web/tenant-pack.pdf` | free, rate limited | Rent Check data and 2-page Tenant Check Pack PDF |
@@ -329,6 +364,8 @@ This API's data is derived exclusively from official UK government open data, us
 - Contains HM Land Registry data © Crown copyright and database right 2026. This data is licensed under the Open Government Licence v3.0.
 - Contains public sector information licensed under the Open Government Licence v3.0.
 - Contains OS data © Crown copyright and database right 2026.
+- Map boundaries: Office for National Statistics, Local Authority Districts (May 2026), licensed under the
+  Open Government Licence v3.0. Contains OS data © Crown copyright and database right 2026.
 - Contains Royal Mail data © Royal Mail copyright and database right 2026.
 - Contains National Statistics data © Crown copyright and database right 2026.
 - PTAL data © Transport for London, licensed under the Open Government Licence v2.0.

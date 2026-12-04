@@ -7,6 +7,7 @@ Free (rate limited per IP)
   GET  /web/lookup             Area-level summary for one postcode: outward-code market figures
                                (all property types) + postcode location/ESG figures
   GET  /web/explore            Outward-code explorer rows
+  GET  /web/london-map.json    Outline map of London (boroughs + Thames) drawn by the page (see london_map.py)
   GET  /web/explore.csv        CSV download of the explorer rows
   GET  /web/explore-boroughs   Rent mode of "Find an area": one row per borough (ONS average rents +
                                borough means of PTAL, crime and EPC), and /web/explore-boroughs.csv
@@ -43,6 +44,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
+import london_map
 import offer_pack
 import payments
 import rent_check
@@ -181,6 +183,7 @@ def lookup_summary(postcode: str) -> dict:
         "postcode": q["postcode"],
         "outward_code": q["outward_code"],
         "match_level": q["match_level"],
+        "location": _location(q.get("lat"), q.get("long")),
         "location_level": e["source_level"],
         "market_level": "outward",
         "median_price_per_sqm_3y_gbp": _num(out.get("priceper_median_3y"), 0),
@@ -204,6 +207,12 @@ def lookup_summary(postcode: str) -> dict:
         "data_through": info.get("transactions_through"),
         "disclaimer": WEB_DISCLAIMER,
     }
+
+
+def _location(lat, lon) -> Optional[dict]:
+    """Where to put the dot on the London map (centre of the postcode or of the outward code)."""
+    lat, lon = _num(lat, 5), _num(lon, 5)
+    return None if lat is None or lon is None else {"lat": lat, "long": lon}
 
 
 def _london_scores(e: dict, out: dict) -> dict:
@@ -250,6 +259,8 @@ def explorer_rows() -> List[dict]:
             "crime_per_year": _num(rec.get("crime_total_mean"), 0),
             "composite_score": sc.get("total_score"),
             "transactions_3y": int(rec.get("n_tx_3y") or 0),
+            "lat": _num(rec.get("lat"), 4),          # centre of the area, for the map
+            "long": _num(rec.get("long"), 4),
         })
     rows.sort(key=lambda r: (-(r["composite_score"] or 0), r["outward_code"]))
     _explore_cache.update(scorer_id=id(st.scorer), rows=rows)
@@ -355,6 +366,15 @@ def hero_image() -> FileResponse:
                         headers={"Cache-Control": "public, max-age=604800"})
 
 
+@web_router.get("/web/london-map.json", include_in_schema=False)
+def web_london_map() -> Response:
+    # a static asset: not rate limited, cached by the browser for a day
+    if not london_map.maps.loaded:
+        raise HTTPException(status_code=404, detail="Map not available.")
+    return Response(london_map.maps.body, media_type="application/json",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
 @web_router.get("/app", response_class=HTMLResponse, summary="London Property & ESG Risk Checker web app")
 def web_app(request: Request):
     return HTMLResponse(render_app_html(request))
@@ -393,7 +413,7 @@ def web_explore_csv(
     buf = io.StringIO()
     cols = ["outward_code", "median_price_per_sqm", "ptal", "cagr_5y_pct", "epc_efficiency",
             "crime_per_year", "composite_score", "transactions_3y"]
-    w = csv.DictWriter(buf, fieldnames=cols)
+    w = csv.DictWriter(buf, fieldnames=cols, extrasaction="ignore")
     w.writeheader()
     w.writerows(rows)
     buf.write(f"\n# {WEB_DISCLAIMER}\n# {deps.attribution}\n")

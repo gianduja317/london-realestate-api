@@ -22,6 +22,8 @@ import math
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+import london_map
+
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 FONT_REGULAR = STATIC_DIR / "fonts" / "DejaVuSans.ttf"
@@ -218,6 +220,7 @@ def _alternatives(store, out_rec, outward: str, t: str, area: float) -> Tuple[Op
             "crime_per_year": None if crime is None else round(crime), "epc_efficiency": None if epc is None else round(epc, 1),
             "sales_3y": int(_g(r, f"n_tx_3y_{t}") or 0),
             "distance_km": round(d, 1),
+            "lat": _g(r, "lat"), "long": _g(r, "long"),          # centre of the area, for the map
         })
     out.sort(key=lambda a: (-a["saving_gbp"], a["outward_code"]))
     return base, out[:ALT_MAX]
@@ -441,6 +444,7 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any]) -> dic
         "data_through": through,
     }
     ctx["alternatives_base_p50"], ctx["alternatives"] = _alternatives(store, out_rec, outward, t, area)
+    ctx["location"] = {"lat": _g(out_rec, "lat"), "long": _g(out_rec, "long")}     # centre of the outward code
     ctx["questions"] = _questions(ctx)
     return ctx
 
@@ -456,6 +460,8 @@ RULE = (203, 213, 225)
 TEAL = (13, 148, 136)
 AMBER = (217, 119, 6)
 GREY = (148, 163, 184)
+MAP_NUMBER = (17, 94, 89)             # numbered dots on the area map
+MAP_SIDE = 54.0                       # width of the area map on page 2, in mm
 CONF_COLOUR = {2: (21, 128, 61), 1: (202, 138, 4), 0: (185, 28, 28)}
 
 
@@ -718,9 +724,14 @@ class _Doc:
                   "(50 = typical). Site measures use the unit postcode; market measures use the outward code.",
                   7.3, False, SLATE)
         y += 7
+        # the area map sits to the right of the bars, which are shorter to make room for it
+        mapped = self.map_ready()
+        bars_w, score_w = (44, 12) if mapped else (92, 24)
+        map_bottom = (self.area_map(M + cw - MAP_SIDE, y + 0.5, MAP_SIDE, max(30.0, 6.6 * len(c["percentiles"]) - 8.2))
+                      if mapped else y)
         for col, p in c["percentiles"].items():
             self.text(M, y, 62, 5, p["label"], 8.3, False, INK)
-            bx, bw = M + 64, 92
+            bx, bw = M + 64, bars_w
             pdf.set_fill_color(226, 232, 240)
             pdf.rect(bx, y + 1, bw, 3.6, style="F")
             if p["score"] is not None:
@@ -729,9 +740,9 @@ class _Doc:
                 pdf.rect(bx, y + 1, bw * s / 100, 3.6, style="F")
             pdf.set_draw_color(*SLATE)
             pdf.line(bx + bw / 2, y + 0.3, bx + bw / 2, y + 5.3)
-            self.text(bx + bw + 2, y, 24, 5, "—" if p["score"] is None else f"{p['score']}", 8.5, True, INK, "R")
+            self.text(bx + bw + 2, y, score_w, 5, "—" if p["score"] is None else f"{p['score']}", 8.5, True, INK, "R")
             y += 6.6
-        y += 4
+        y = max(y, map_bottom) + 4
 
         y = self.h2(y, f"Cheaper areas with similar transport, crime and EPC ({TYPE_PLURAL[c['type']]})")
         alts = c["alternatives"]
@@ -750,9 +761,9 @@ class _Doc:
             for name, w, al in cols:
                 pdf.cell(w, 6, name, border="B", align=al)
             y += 6
-            for a in alts:
+            for n, a in enumerate(alts, 1):
                 pdf.set_xy(M, y)
-                vals = [a["outward_code"], _fmt(a["median_price_per_sqm"], "gbp"),
+                vals = [f"{n}  {a['outward_code']}" if mapped else a["outward_code"], _fmt(a["median_price_per_sqm"], "gbp"),
                         f"{_fmt(a['saving_gbp'], 'gbp')} ({abs(a['saving_pct']):.0f}%)", _fmt(a["ptal"], "1"),
                         _fmt(a["crime_per_year"], "int"), _fmt(a["epc_efficiency"], "1"), _fmt(a["sales_3y"], "int"),
                         "—" if a["distance_km"] is None else f"{a['distance_km']:.1f} km"]
@@ -766,6 +777,43 @@ class _Doc:
                           f"Filters vs {c['outward']}: within {ALT_MAX_KM:.0f} km, PTAL within ±{ALT_PTAL_TOL}, recorded "
                           f"crime at most 10% higher, mean EPC efficiency at most 3 points lower, ≥{ALT_MIN_SALES} recent "
                           "sales. Distance is between outward-code centres.", 7, False, SLATE)
+        self.page2_end = y
+
+    def map_ready(self) -> bool:
+        loc = self.c.get("location") or {}
+        return london_map.maps.project(loc.get("lat"), loc.get("long")) is not None
+
+    def area_map(self, x: float, y: float, w: float, h: float) -> float:
+        """This home's area (orange) and the cheaper areas, numbered as in the table. Returns the bottom edge.
+
+        With cheaper areas the map is zoomed to fit them; without, it shows where the area is in London.
+        """
+        c, pdf, m = self.c, self.pdf, london_map.maps
+        loc, alts = c["location"], c["alternatives"]
+        home = m.project(loc["lat"], loc["long"])
+        marks = [{"lat": a["lat"], "long": a["long"], "rgb": MAP_NUMBER, "r": 1.7, "label": i}
+                 for i, a in enumerate(alts, 1)]
+        marks.append({"lat": loc["lat"], "long": loc["long"], "rgb": AMBER, "r": 1.5})
+        pts = [p for p in (m.project(a["lat"], a["long"]) for a in alts) if p]
+        if pts:
+            reach = max([abs(p[0] - home[0]) for p in pts] + [abs(p[1] - home[1]) * w / h for p in pts]
+                        + [3 * m.units_per_km])
+            m.draw(pdf, x, y, w, None, marks, view=(home[0], home[1], 2.5 * reach), h=h, names=True)
+            caption = f"Orange: {c['outward']}. Numbers: the cheaper areas in the table below."
+        else:
+            full_w = min(w, h * m.width / m.height)
+            x, w = x + w - full_w, full_w
+            h = m.draw(pdf, x, y, w, None, marks)
+            caption = f"Orange: {c['outward']}, within London."
+        y = self.para(x, y + h + 0.8, w, 3.0, caption, 6.2, False, SLATE) + 0.3
+        label = f"Open {c['outward']} in Google Maps"
+        self.text(x, y, w, 3.4, label, 6.6, True, TEAL)
+        link_w = pdf.get_string_width(label) + 1
+        pdf.set_draw_color(*TEAL)
+        pdf.set_line_width(0.15)
+        pdf.line(x + 0.4, y + 3.3, x + link_w - 0.4, y + 3.3)
+        pdf.link(x, y, link_w, 3.6, london_map.google_maps_url(c["outward"]))
+        return y + 3.8
 
     # -- page 3 -------------------------------------------------------------
     def _epc_box_text(self):

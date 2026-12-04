@@ -28,6 +28,7 @@ import numpy as np
 import pyarrow.parquet as pq
 from pydantic import BaseModel, Field
 
+import london_map
 import offer_pack
 from offer_pack import AMBER, GREY, INK, LIGHT, NAVY, RULE, SLATE, TEAL, _g, _haversine_km
 
@@ -511,6 +512,8 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
         "postcode": pc["formatted"],
         "outward_code": pc["outward"],
         "borough": borough,
+        # centre of the postcode (or of the outward code), for the map
+        "location": None if lat is None or lon is None else {"lat": round(float(lat), 5), "long": round(float(lon), 5)},
         "input": {"rent": round(float(inp["rent"]), 2), "rent_period": period,
                   "monthly_rent_gbp": int(round(monthly)), "weekly_rent_gbp": int(round(weekly)),
                   "bedroom_type": bedroom, "bedroom_label": BEDROOM_LABEL[bedroom]},
@@ -628,6 +631,8 @@ def filter_borough_rows(rows: List[dict], min_ptal=None, max_crime=None, min_epc
 # ---------------------------------------------------------------------------
 # PDF: 2-page Tenant Check Pack (same look as the Offer Pack)
 # ---------------------------------------------------------------------------
+MAP_W = 50.0                                   # width of the small map on page 1, in mm
+MAP_HOME, MAP_NEAR, MAP_NUMBER = (213, 219, 229), (185, 237, 228), (17, 94, 89)
 VERDICT_COLOUR = {"below": (21, 128, 61), "around": TEAL, "above": AMBER, "well_above": (185, 28, 28)}
 STATUS_LABEL = {"in_force": "In force", "planned": "Planned"}
 
@@ -647,8 +652,8 @@ class _TenantDoc(offer_pack._Doc):
         white, pale = (255, 255, 255), (203, 213, 225)
         self.text(M, 6, self.cw, 6, PRODUCT_NAME, 14, True, white)
         local = c["benchmark"]["level"] == "outward"
-        self.text(M, 13.5, self.cw, 5, "Official UK government open data · "
-                  + ("local recorded rents" if local else "borough averages"), 8, False, pale)
+        self.text(M, 13.5, self.cw, 5, "Official UK government open data"
+                  + ("" if local else " · borough averages"), 8, False, pale)
         self.text(M, 6, self.cw, 6, f"{c['postcode']} · {c['input']['bedroom_label']}", 11, True, white, "R")
         self.text(M, 13.5, self.cw, 5, f"Generated {dt.date.today():%d %B %Y} · "
                   + (c["benchmark"]["period_label"] if local else f"rents for {c['benchmark']['period_label']}"),
@@ -663,6 +668,42 @@ class _TenantDoc(offer_pack._Doc):
     def box(self, y, h, fill=LIGHT):
         self.pdf.set_fill_color(*fill)
         self.pdf.rect(self.M, y, self.cw, h, style="F")
+
+    def badge(self, cx: float, cy: float, n: int) -> None:
+        """Numbered dot beside a borough in the list; the same number marks it on the map."""
+        self.pdf.set_fill_color(*MAP_NUMBER)
+        self.pdf.ellipse(cx - 1.9, cy - 1.9, 3.8, 3.8, style="F")
+        self.text(cx - 1.9, cy - 1.9, 3.8, 3.8, str(n), 6.3, True, (255, 255, 255), "C")
+
+    def fitted(self, x, y, w, h, s, size, bold, colour) -> None:
+        """One line of text, set slightly smaller when it would not fit in w."""
+        self.font(size, bold, colour)
+        while size > 7 and self.pdf.get_string_width(s) > w:
+            size -= 0.3
+            self.font(size, bold, colour)
+        self.text(x, y, w, h, s, size, bold, colour)
+
+    def area_map(self, x: float, y: float, w: float) -> float:
+        """Where the postcode is, its borough and the boroughs listed beside the map. Returns the bottom edge."""
+        c, pdf = self.c, self.pdf
+        near = c["cheaper_boroughs"]["boroughs"]
+        fills = {c["borough"]["code"]: MAP_HOME}
+        marks = []
+        for i, r in enumerate(near, 1):
+            fills[r["borough_code"]] = MAP_NEAR
+            marks.append({"code": r["borough_code"], "rgb": MAP_NUMBER, "r": 1.6, "label": i})
+        marks.append({"lat": c["location"]["lat"], "long": c["location"]["long"], "rgb": AMBER, "r": 1.3})
+        y += london_map.maps.draw(pdf, x, y, w, fills, marks) + 1
+        y = self.para(x, y, w, 3.1, f"Orange dot: {c['outward_code']}. Grey: {c['borough']['name']}."
+                      + (" Green: the boroughs listed." if near else ""), 6.4, False, SLATE) + 0.6
+        label = f"Open {c['outward_code']} in Google Maps"
+        self.text(x, y, w, 3.6, label, 7, True, TEAL)
+        link_w = pdf.get_string_width(label) + 1
+        pdf.set_draw_color(*TEAL)
+        pdf.set_line_width(0.15)
+        pdf.line(x + 0.4, y + 3.5, x + link_w - 0.4, y + 3.5)
+        pdf.link(x, y, link_w, 3.8, london_map.google_maps_url(c["outward_code"]))
+        return y + 4.2
 
     def borough_chart(self, y: float) -> float:
         c, pdf, M, cw = self.c, self.pdf, self.M, self.cw
@@ -799,25 +840,33 @@ class _TenantDoc(offer_pack._Doc):
         else:
             y = self.borough_chart(y)
 
-        # cheaper boroughs
+        # cheaper boroughs: the list on the left, a small map of where they are on the right
         near = c["cheaper_boroughs"]
         y = self.h2(y, f"Nearby boroughs with a lower average ({BEDROOM_LABEL[near['basis_bedrooms']]})")
+        mapped = london_map.maps.loaded and bool(c.get("location"))
+        col, top = (cw - MAP_W - 6, y) if mapped else (cw, y)       # width left for the list
         if near["boroughs"]:
             versus = "the " + bor["name"] + " average" if near["saving_basis"] == "borough_average" else "your rent"
-            for r in near["boroughs"]:
-                self.text(M, y, 70, 5.5, r["borough_name"], 9.5, True, INK)
-                self.text(M + 70, y, 30, 5.5, f"{r['distance_km']:.1f} km away", 8.5, False, SLATE)
-                self.text(M + 100, y, 40, 5.5, f"{_money(r['mean_rent_gbp'])} a month", 9.5, False, INK)
-                self.text(M, y, cw, 5.5, f"{_money(r['saving_per_month_gbp'])} less", 9.5, True, (21, 128, 61), "R")
+            x_name, x_km, x_rent = (M + 5.5, M + col * 0.42, M + col * 0.56) if mapped else (M, M + 70, M + 100)
+            for i, r in enumerate(near["boroughs"], 1):
+                if mapped:
+                    self.badge(M + 1.9, y + 2.75, i)
+                self.fitted(x_name, y, x_km - x_name - 1, 5.5, r["borough_name"], 9.5, True, INK)
+                self.text(x_km, y, 30, 5.5, f"{r['distance_km']:.1f} km" + ("" if mapped else " away"), 8.5, False, SLATE)
+                self.text(x_rent, y, 40, 5.5, f"{_money(r['mean_rent_gbp'])} a month", 9.5, False, INK)
+                self.text(M, y, col, 5.5, f"{_money(r['saving_per_month_gbp'])} less", 9.5, True, (21, 128, 61), "R")
                 y += 6.2
-            y = self.para(M, y + 0.5, cw, 3.8, f"Within {near['max_km']:.0f} km, compared with {versus}. Borough "
+            y = self.para(M, y + 0.5, col, 3.8, f"Within {near['max_km']:.0f} km, compared with {versus}. Borough "
                           f"averages for {b['borough_period_label']}"
                           + (", a separate ONS series that is not comparable with the local figures above" if local else "")
                           + ". Homes differ between boroughs, so treat this as where to look, not a guaranteed "
-                          "saving.", 7.5, False, SLATE) + 5
+                          "saving.", 7.5, False, SLATE)
         else:
-            y = self.para(M, y, cw, 4.2, f"No borough within {near['max_km']:.0f} km has a lower published "
-                          f"average for this size.", 8.5, False, SLATE) + 5
+            y = self.para(M, y, col, 4.2, f"No borough within {near['max_km']:.0f} km has a lower published "
+                          f"average for this size.", 8.5, False, SLATE)
+        if mapped:
+            y = max(y, self.area_map(M + cw - MAP_W, top, MAP_W))
+        y += 5
 
         # area context
         ctx = c["context"]
@@ -826,20 +875,20 @@ class _TenantDoc(offer_pack._Doc):
             ls = ctx["london_scores"]
 
             def better(v, what):
-                return "" if v is None else f" · better than {v}% of London postcodes for {what}"
+                return "" if v is None else f" · better than {v}% of London postcodes"
             items = [
                 ("Public transport", None if ctx["ptal"] is None else f"TfL score {ctx['ptal']:.1f} of 6.5"
                  + better(ls["transport"], "transport")),
                 ("Recorded crime", None if ctx["crime_per_year"] is None else f"{ctx['crime_per_year']:,.0f} a year "
                  f"nearby" + better(ls["safety"], "safety")),
-                ("Energy efficiency", None if ctx["epc_efficiency"] is None else f"average EPC score "
+                ("Energy efficiency", None if ctx["epc_efficiency"] is None else f"EPC score "
                  f"{ctx['epc_efficiency']:.0f} of 100 (69+ is about a C)" + better(ls["energy"], "energy")),
                 ("Deprivation", None if ctx["imd_decile"] is None else f"decile {ctx['imd_decile']} of 10 "
                  f"(10 = least deprived)"),
             ]
             for label, s in items:
                 self.text(M, y, 38, 5, label, 8.8, True, INK)
-                self.text(M + 38, y, cw - 38, 5, s or "no data", 8.8, False, INK if s else SLATE)
+                self.fitted(M + 38, y, cw - 38, 5, s or "no data", 8.8, False, INK if s else SLATE)
                 y += 5.6
             where = "this postcode's local area" if ctx["level"] == "postcode" else f"the {c['outward_code']} area"
             y = self.para(M, y + 0.5, cw, 3.8, f"Figures for {where}. Busy areas record more crime because of "

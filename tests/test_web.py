@@ -91,7 +91,8 @@ def test_explore_all_rows_free(client):
     assert d["total_matching"] == len(d["rows"]) == 249
     assert all(row["transactions_3y"] >= 20 for row in d["rows"])
     assert set(d["rows"][0]) == {"outward_code", "median_price_per_sqm", "ptal", "cagr_5y_pct",
-                                 "epc_efficiency", "crime_per_year", "composite_score", "transactions_3y"}
+                                 "epc_efficiency", "crime_per_year", "composite_score", "transactions_3y",
+                                 "lat", "long"}                       # lat / long: centre of the area, for the map
 
 
 def test_explore_csv(client):

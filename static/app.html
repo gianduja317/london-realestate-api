@@ -110,6 +110,8 @@
   .preset:hover { border-color: #0F766E; background: #F0FDFA; transform: translateY(-1px); }
   .preset[aria-pressed="true"] { border-color: #0F766E; background: #CCFBF1; color: #115E59; }
   th[data-sort]:hover { color: #0F172A; }
+  .lmap svg { display: block; width: 100%; height: auto; -webkit-tap-highlight-color: transparent; }
+  .lmap text { font-family: Inter, ui-sans-serif, system-ui, sans-serif; font-weight: 700; pointer-events: none; }
 </style>
 </head>
 <body class="bg-paper font-sans text-slate-700 antialiased">
@@ -251,6 +253,18 @@
         </div>
       </div>
 
+      <h3 id="rr-map-title" class="eyebrow mt-8 hidden">Where this is</h3>
+      <div id="rr-map-card" class="card mt-3 hidden p-4 sm:p-5">
+      <div class="grid gap-4 md:grid-cols-[minmax(0,24rem)_minmax(0,1fr)] md:items-center md:gap-6">
+        <div id="rr-map" class="lmap"></div>
+        <div class="min-w-0">
+          <ul id="rr-map-legend" class="space-y-1.5"></ul>
+          <div id="rr-map-info" class="mt-3.5 text-sm" aria-live="polite"></div>
+        </div>
+      </div>
+      <p class="mt-3 text-[11px] leading-snug text-slate-400">The dot is the centre of the postcode area you searched, not an address. Borough boundaries: ONS, May 2026.</p>
+    </div>
+
       <h3 class="eyebrow mt-8">Living here</h3>
       <div id="rr-cards" class="mt-3 grid grid-cols-2 gap-4 lg:grid-cols-4"></div>
 
@@ -289,6 +303,18 @@
           <ul id="r-cons" class="mt-3 space-y-2.5 text-[15px] leading-snug text-slate-700"></ul>
         </div>
       </div>
+      <h3 id="r-map-title" class="eyebrow mt-10 hidden">Where this is</h3>
+      <div id="r-map-card" class="card mt-3 hidden p-4 sm:p-5">
+      <div class="grid gap-4 md:grid-cols-[minmax(0,24rem)_minmax(0,1fr)] md:items-center md:gap-6">
+        <div id="r-map" class="lmap"></div>
+        <div class="min-w-0">
+          <ul id="r-map-legend" class="space-y-1.5"></ul>
+          <div id="r-map-info" class="mt-3.5 text-sm" aria-live="polite"></div>
+        </div>
+      </div>
+      <p class="mt-3 text-[11px] leading-snug text-slate-400">The dot is the centre of the postcode area you searched, not an address. Borough boundaries: ONS, May 2026.</p>
+    </div>
+
       <h3 class="eyebrow mt-10">Prices in this area</h3>
       <div id="cards-market" class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"></div>
       <h3 class="eyebrow mt-8">Living here</h3>
@@ -456,6 +482,16 @@
       <p id="explore-count" class="num text-sm font-medium text-slate-600" aria-live="polite"></p>
       <button id="btn-csv" class="btn-ghost border-navy font-semibold text-navy">Download CSV</button>
     </div>
+    <div id="explore-map-card" class="card mt-3 hidden p-4 sm:p-5">
+      <div class="grid gap-4 md:grid-cols-[minmax(0,34rem)_minmax(0,1fr)] md:gap-6">
+        <div id="explore-map" class="lmap"></div>
+        <div class="min-w-0">
+          <ul id="explore-map-legend" class="space-y-1.5"></ul>
+          <div id="explore-map-info" class="mt-3.5 text-sm" aria-live="polite"></div>
+        </div>
+      </div>
+      <p class="mt-3 text-[11px] leading-snug text-slate-400">Each dot is the centre of a postcode area. Borough boundaries: ONS, May 2026.</p>
+    </div>
     <div class="card mt-3 overflow-x-auto">
       <table class="min-w-full text-sm">
         <thead class="border-b border-[#E2E8F0] bg-[#FBFAF8] text-left text-[11px] font-semibold uppercase tracking-[.08em] text-slate-500">
@@ -548,6 +584,16 @@
       <p id="rent-explore-count" class="num text-sm font-medium text-slate-600" aria-live="polite"></p>
       <button id="btn-rent-csv" class="btn-ghost border-navy font-semibold text-navy">Download CSV</button>
     </div>
+    <div id="rent-explore-map-card" class="card mt-3 hidden p-4 sm:p-5">
+      <div class="grid gap-4 md:grid-cols-[minmax(0,34rem)_minmax(0,1fr)] md:gap-6">
+        <div id="rent-explore-map" class="lmap"></div>
+        <div class="min-w-0">
+          <ul id="rent-explore-map-legend" class="space-y-1.5"></ul>
+          <div id="rent-explore-map-info" class="mt-3.5 text-sm" aria-live="polite"></div>
+        </div>
+      </div>
+      <p class="mt-3 text-[11px] leading-snug text-slate-400">Borough boundaries: ONS, May 2026. Tap a borough for its figures.</p>
+    </div>
     <div class="card mt-3 overflow-x-auto">
       <table class="min-w-full text-sm">
         <thead class="border-b border-[#E2E8F0] bg-[#FBFAF8] text-left text-[11px] font-semibold uppercase tracking-[.08em] text-slate-500">
@@ -574,7 +620,7 @@
   <div class="mx-auto max-w-6xl px-5 py-8 text-xs leading-relaxed text-slate-500">
     Sources: HM Land Registry Price Paid Data; MHCLG Energy Performance Certificates; ONS Postcode Directory;
     English Indices of Deprivation 2025; DEFRA PM2.5; data.police.uk; TfL PTAL 2015 (Open Government Licence v2.0);
-    ONS Price Index of Private Rents ({{RENT_PERIOD}}); ONS Private rental market in London ({{LOCAL_RENT_PERIOD}}). Source: Office for National Statistics licensed under the Open Government Licence v3.0.
+    ONS Price Index of Private Rents ({{RENT_PERIOD}}); ONS Private rental market in London ({{LOCAL_RENT_PERIOD}}); ONS Local Authority District boundaries (May 2026). Source: Office for National Statistics licensed under the Open Government Licence v3.0.
     Contains HM Land Registry data © Crown copyright and database right 2026. Contains public sector information licensed under the
     <a class="underline hover:text-navy" href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" rel="noopener">Open Government Licence v3.0</a>.
     Contains OS data © Crown copyright and database right 2026. Contains Royal Mail data © Royal Mail copyright and database right 2026.
@@ -607,6 +653,122 @@
       }
       return r;
     } finally { clearTimeout(slow); }
+  }
+
+  // ---------------- London map (inline SVG; borough boundaries: ONS, OGL v3.0) ----------------
+  // Postcode areas have no open boundary data, so they are dots; boroughs are shapes. Street detail is a link to
+  // Google Maps that carries only the area code or borough name, never the full postcode typed into the form.
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const MAP_COLOUR = { land: "#F1EFEA", water: "#AFD0E4", edge: "#FFFFFF", navy: "#0F172A", teal: "#0F766E", teal2: "#115E59",
+                       muted: "#CBD5E1", amber: "#F59E0B", home: "#D5DBE5", match: "#B9EDE4", near: "#FDE7B0" };
+  const lmap = { data: null, promise: null, drawn: {}, width: {}, watched: {} };
+  const svgEl = (name, attrs) => { const n = document.createElementNS(SVG_NS, name); for (const k in attrs) n.setAttribute(k, attrs[k]); return n; };
+  const ringPath = (rings) => rings.map((r) => { let d = "M" + r[0] + " " + r[1]; for (let i = 2; i < r.length; i += 2) d += "L" + r[i] + " " + r[i + 1]; return d + "Z"; }).join("");
+  const mapsLink = (place) => "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(place + ", London, UK");
+  function mapsAnchor(place, text, cls) {
+    const a = el("a", cls, text);
+    a.href = mapsLink(place); a.target = "_blank"; a.rel = "noopener noreferrer";
+    a.setAttribute("aria-label", "Open " + place + " in Google Maps (new tab)");
+    return a;
+  }
+  function loadMap() {
+    if (!lmap.promise) lmap.promise = fetch("/web/london-map.json").then((r) => { if (!r.ok) throw new Error("no map"); return r.json(); }).then((d) => (lmap.data = d));
+    return lmap.promise;
+  }
+  const mapWatch = "ResizeObserver" in window ? new ResizeObserver((entries) => {
+    for (const e of entries) {      // dot sizes are set in screen pixels, so redraw when the map's width changes
+      const id = e.target.id, w = Math.round(e.contentRect.width);
+      if (w && lmap.drawn[id] && lmap.width[id] !== w) drawMap(id, lmap.drawn[id]);
+    }
+  }) : null;
+
+  // opts: label, fills {boroughCode: colour}, marks [{lat, long | code, kind: muted|match|rank|number|focus, n, key}],
+  //       selected (mark key or borough code), onPick(key) for dots, onBorough(code) for shapes
+  function drawMap(id, opts) {
+    lmap.drawn[id] = opts;
+    if (!lmap.data) { loadMap().then(() => drawMap(id, lmap.drawn[id]), () => {}); return; }   // no map file: the card stays hidden
+    const host = $(id), title = $(id + "-title");
+    $(id + "-card").classList.remove("hidden");
+    if (title) title.classList.remove("hidden");
+    const m = lmap.data, W = m.view.width, H = m.view.height, w = Math.round(host.clientWidth);
+    lmap.width[id] = w;
+    if (mapWatch && !lmap.watched[id]) { mapWatch.observe(host); lmap.watched[id] = true; }
+    const px = W / Math.max(w || 340, 240);                         // map units per screen pixel
+    const small = Math.min(3.8, Math.max(2.2, (w || 340) / 120));   // area dots shrink on a phone, where 249 of them crowd
+    const svg = svgEl("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": opts.label });
+    svg.append(svgEl("path", { d: ringPath([m.river]), fill: MAP_COLOUR.water }));
+    const fills = opts.fills || {}, centre = {};
+    let chosen = null;
+    for (const b of m.boroughs) {
+      centre[b.code] = b.centre;
+      const path = svgEl("path", { d: ringPath(b.rings), fill: fills[b.code] || MAP_COLOUR.land, stroke: MAP_COLOUR.edge,
+                                   "stroke-width": px, "stroke-linejoin": "round" });
+      const t = svgEl("title", {}); t.textContent = b.name; path.append(t);
+      if (opts.onBorough) { path.style.cursor = "pointer"; path.addEventListener("click", () => opts.onBorough(b.code)); }
+      if (b.code === opts.selected) chosen = b;
+      svg.append(path);
+    }
+    if (chosen) svg.append(svgEl("path", { d: ringPath(chosen.rings), fill: "none", stroke: MAP_COLOUR.navy, "stroke-width": 2 * px,
+                                           "stroke-linejoin": "round", "pointer-events": "none" }));
+    const ORDER = { muted: 0, match: 1, number: 2, rank: 2, focus: 3 }, p = m.projection;
+    const marks = (opts.marks || [])
+      .map((k) => ({ ...k, xy: k.code ? centre[k.code] : k.lat == null || k.long == null ? null : [(k.long - p.lon0) * p.kx, (p.lat0 - k.lat) * p.ky] }))
+      .filter((k) => k.xy && k.xy[0] >= 0 && k.xy[0] <= W && k.xy[1] >= 0 && k.xy[1] <= H)
+      .sort((a, b) => ORDER[a.kind] - ORDER[b.kind] || (b.n || 0) - (a.n || 0));
+    const dot = (x, y, r, fill, extra) => svgEl("circle", { cx: x, cy: y, r: r * px, fill, ...(extra || {}) });
+    for (const k of marks) {
+      const [x, y] = k.xy, numbered = k.kind === "rank" || k.kind === "number";
+      if (k.key != null && k.key === opts.selected) svg.append(dot(x, y, numbered ? 12.5 : 8, "none", { stroke: MAP_COLOUR.amber, "stroke-width": 2.5 * px }));
+      if (k.kind === "muted") svg.append(dot(x, y, 1.8, MAP_COLOUR.muted));
+      else if (k.kind === "match") svg.append(dot(x, y, small, MAP_COLOUR.teal, { stroke: "#fff", "stroke-width": 0.8 * px }));
+      else if (k.kind === "focus") svg.append(dot(x, y, 12, MAP_COLOUR.amber, { opacity: 0.22 }), dot(x, y, 5.5, MAP_COLOUR.amber, { stroke: "#fff", "stroke-width": 2 * px }));
+      else {
+        const text = svgEl("text", { x, y, "text-anchor": "middle", "dominant-baseline": "central", "font-size": 10 * px, fill: "#fff" });
+        text.textContent = String(k.n);
+        svg.append(dot(x, y, 8.5, k.kind === "rank" ? MAP_COLOUR.navy : MAP_COLOUR.teal2, { stroke: "#fff", "stroke-width": 1.5 * px, "pointer-events": "none" }), text);
+      }
+    }
+    if (opts.onPick) {                                               // small dots are hard to hit: take the nearest one to the tap
+      const pickable = marks.filter((k) => k.key != null && k.kind !== "muted");
+      svg.style.cursor = "pointer";
+      svg.addEventListener("click", (ev) => {
+        const box = svg.getBoundingClientRect(), s = W / box.width;
+        const x = (ev.clientX - box.left) * s, y = (ev.clientY - box.top) * s;
+        let best = null, bestD = (22 * s) ** 2;
+        for (const k of pickable) { const d = (k.xy[0] - x) ** 2 + (k.xy[1] - y) ** 2; if (d < bestD) { best = k; bestD = d; } }
+        if (best) opts.onPick(best.key);
+      });
+    }
+    host.replaceChildren(svg);
+  }
+
+  // items: [{colour, text, shape: "square", n, size}]
+  function mapLegend(id, items) {
+    const ul = $(id + "-legend"); ul.replaceChildren();
+    for (const it of items) {
+      const li = el("li", "flex items-start gap-2 text-xs leading-snug text-slate-600");
+      const box = el("span", "mt-px flex h-4 w-4 flex-none items-center justify-center");
+      const sw = el("span", "flex items-center justify-center text-[9px] font-bold leading-none text-white " + (it.shape === "square" ? "rounded-[3px]" : "rounded-full"), it.n != null ? String(it.n) : "");
+      sw.style.backgroundColor = it.colour;
+      sw.style.width = sw.style.height = (it.size || 16) + "px";
+      box.append(sw);
+      li.append(box, el("span", "min-w-0", it.text));
+      ul.append(li);
+    }
+  }
+  // links: [{text, href}] open Google Maps, [{text, onclick}] act on the page
+  function mapInfo(id, title, lines, links) {
+    const box = $(id + "-info"); box.replaceChildren();
+    if (title) box.append(el("p", "font-semibold text-navy", title));
+    for (const l of lines || []) box.append(el("p", "num mt-0.5 text-xs leading-snug text-slate-600", l));
+    if (!links || !links.length) return;
+    const row = el("div", "mt-2 flex flex-wrap gap-x-4 gap-y-1.5");
+    const cls = "text-[13px] font-medium text-teal-700 underline underline-offset-2 hover:text-teal-800";
+    for (const l of links) {
+      if (l.place) row.append(mapsAnchor(l.place, l.text, cls));
+      else { const b = el("button", cls, l.text); b.type = "button"; b.onclick = l.onclick; row.append(b); }
+    }
+    box.append(row);
   }
 
   // ---------------- tabs ----------------
@@ -743,6 +905,11 @@
     $("offer-form").classList.toggle("hidden", isOutward);
     $("offer-status").textContent = "";
     $("result").classList.remove("hidden");
+    if (d.location) {
+      drawMap("r-map", { label: "Map of London showing where " + d.outward_code + " is", marks: [{ lat: d.location.lat, long: d.location.long, kind: "focus" }] });
+      mapLegend("r-map", [{ colour: MAP_COLOUR.amber, size: 11, text: d.location_level === "postcode" ? d.postcode : d.outward_code + " area" }]);
+      mapInfo("r-map", null, ["See the streets, stations and parks around " + d.outward_code + "."], [{ place: d.outward_code, text: "Open " + d.outward_code + " in Google Maps ↗" }]);
+    }
   }
 
   // ---------------- Buy / Rent ----------------
@@ -998,6 +1165,20 @@
       (local ? "Borough averages: " + bsrc.source + ", release of " + bsrc.release_date + ". " : "") + d.disclaimer;
     $("tenant-pdf-status").textContent = "";
     $("rent-result").classList.remove("hidden");
+    if (d.location) {
+      const fills = { [bor.code]: MAP_COLOUR.home }, marks = [], legend = [
+        { colour: MAP_COLOUR.amber, size: 11, text: d.postcode + (d.postcode === d.outward_code ? " area" : "") },
+        { colour: MAP_COLOUR.home, shape: "square", text: bor.name }];
+      near.boroughs.forEach((r, i) => {
+        fills[r.borough_code] = MAP_COLOUR.match;
+        marks.push({ code: r.borough_code, kind: "number", n: i + 1 });
+        legend.push({ colour: MAP_COLOUR.teal2, n: i + 1, text: r.borough_name + ": lower " + sizeLabel + " average" });
+      });
+      marks.push({ lat: d.location.lat, long: d.location.long, kind: "focus" });
+      drawMap("rr-map", { label: "Map of London showing where " + d.outward_code + " is" + (near.boroughs.length ? " and nearby boroughs with a lower average rent" : ""), fills, marks });
+      mapLegend("rr-map", legend);
+      mapInfo("rr-map", null, [], [{ place: d.outward_code, text: "Open " + d.outward_code + " in Google Maps ↗" }]);
+    }
   }
 
   $("btn-tenant-pdf").addEventListener("click", async () => {
@@ -1076,7 +1257,7 @@
   });
 
   // ---------------- tab 2: explorer (free) ----------------
-  const explore = { loaded: false, rows: [], sort: "composite_score", order: "desc", cut: {} };
+  const explore = { loaded: false, rows: [], sort: "composite_score", order: "desc", cut: {}, shown: [], picked: null };
   const filterForm = $("filter-form");
   const FILTER_KEYS = ["max_price", "min_ptal", "min_epc", "max_crime", "min_cagr"];
 
@@ -1141,7 +1322,34 @@
     } catch (e) { $("explore-count").textContent = e.message; }
   }
 
+  const MAP_TOP = 5;      // areas numbered on the map, in the table's order
+  function exploreMap() {
+    const rows = explore.shown, shown = new Set(rows.map((r) => r.outward_code));
+    const rank = new Map(rows.slice(0, MAP_TOP).map((r, i) => [r.outward_code, i + 1]));
+    if (explore.picked && !shown.has(explore.picked)) explore.picked = null;
+    const marks = explore.rows.map((r) => ({ key: r.outward_code, lat: r.lat, long: r.long, n: rank.get(r.outward_code),
+                                             kind: rank.has(r.outward_code) ? "rank" : shown.has(r.outward_code) ? "match" : "muted" }));
+    drawMap("explore-map", { label: "Map of London showing " + rows.length + " matching postcode areas", marks, selected: explore.picked, onPick: pickArea });
+    const legend = [{ colour: MAP_COLOUR.navy, n: 1, text: rows.length === 1 ? "The one matching area" : "First " + Math.min(MAP_TOP, rows.length) + " in the table below" }];
+    if (rows.length > MAP_TOP) legend.push({ colour: MAP_COLOUR.teal, size: 9, text: "Other matching areas" });
+    if (rows.length < explore.rows.length) legend.push({ colour: MAP_COLOUR.muted, size: 5, text: "Outside your filters" });
+    mapLegend("explore-map", rows.length ? legend : legend.slice(-1));
+    const i = rows.findIndex((r) => r.outward_code === explore.picked), r = rows[i];
+    if (!r) return mapInfo("explore-map", null, [rows.length ? "Tap a dot to see that area." : "No areas match these filters."]);
+    mapInfo("explore-map", r.outward_code + " · no. " + (i + 1) + " of " + rows.length,
+            [(r.median_price_per_sqm == null ? "No price figure" : gbp(r.median_price_per_sqm) + "/m² typical price") + " · overall score " + num(r.composite_score)],
+            [{ text: "Show in table", onclick: () => { const tr = [...$("explore-body").children].find((x) => x.dataset.key === r.outward_code); if (tr) tr.scrollIntoView({ block: "center", behavior: "smooth" }); } },
+             { place: r.outward_code, text: "Open in Google Maps ↗" }]);
+  }
+  function pickArea(key) {
+    explore.picked = key;
+    for (const tr of $("explore-body").children) tr.classList.toggle("bg-teal-50", tr.dataset.key === key);
+    exploreMap();
+  }
+
   function renderTable(rows) {
+    explore.shown = rows;
+    exploreMap();
     const body = $("explore-body"); body.replaceChildren();
     for (const r of rows) body.append(row(r));
     if (!rows.length) {
@@ -1192,8 +1400,12 @@
   }
 
   function row(r) {
-    const tr = el("tr", "transition-colors hover:bg-slate-50");
-    tr.append(el("td", "px-4 py-2.5 font-semibold text-navy", r.outward_code));
+    const tr = el("tr", "cursor-pointer transition-colors hover:bg-slate-50" + (r.outward_code === explore.picked ? " bg-teal-50" : ""));
+    tr.dataset.key = r.outward_code;
+    tr.onclick = (ev) => { if (!ev.target.closest("a")) pickArea(r.outward_code); };
+    const area = el("td", "px-4 py-2.5");
+    area.append(el("div", "font-semibold text-navy", r.outward_code), mapsAnchor(r.outward_code, "Map ↗", "text-[11px] text-slate-400 underline-offset-2 hover:text-teal-700 hover:underline"));
+    tr.append(area);
     const price = el("td", "num px-4 py-2.5 text-right");
     price.append(el("div", "font-semibold text-navy", r.median_price_per_sqm == null ? "—" : gbp(r.median_price_per_sqm) + "/m²"));
     if (r.median_price_per_sqm != null) {
@@ -1250,7 +1462,7 @@
   filterForm.addEventListener("submit", (ev) => { ev.preventDefault(); applyLocal(); });
 
   // ---------------- tab 2, Rent mode: boroughs (free) ----------------
-  const rex = { loaded: false, loading: false, rows: [], sort: "rent", order: "asc", cut: {}, period: "pcm" };
+  const rex = { loaded: false, loading: false, rows: [], sort: "rent", order: "asc", cut: {}, period: "pcm", shown: [], budget: null, picked: null };
   const rentFilterForm = $("rent-filter-form");
   const rexBed = () => (rentFilterForm.querySelector("input[name=bedrooms]:checked") || {}).value || "2";
   const rexBedLabel = () => ({ "1": "1-bed", "2": "2-bed", "3": "3-bed", "4plus": "4+ bed" })[rexBed()];
@@ -1325,8 +1537,12 @@
 
   function rexRow(r, budget) {
     const bed = rexBed(), rent = r["rent_" + bed], change = r["rent_change_pct_" + bed];
-    const tr = el("tr", "transition-colors hover:bg-slate-50");
-    tr.append(el("td", "px-4 py-2.5 font-semibold text-navy", r.borough_name));
+    const tr = el("tr", "cursor-pointer transition-colors hover:bg-slate-50" + (r.borough_code === rex.picked ? " bg-teal-50" : ""));
+    tr.dataset.key = r.borough_code;
+    tr.onclick = (ev) => { if (!ev.target.closest("a")) rexPick(r.borough_code); };
+    const area = el("td", "px-4 py-2.5");
+    area.append(el("div", "font-semibold text-navy", r.borough_name), mapsAnchor(r.borough_name, "Map ↗", "text-[11px] text-slate-400 underline-offset-2 hover:text-teal-700 hover:underline"));
+    tr.append(area);
     const cell = el("td", "px-4 py-2.5 align-middle");
     cell.append(el("div", "num font-semibold text-navy", rent == null ? "—" : gbp(rent) + " a month"));
     if (rent == null) cell.append(el("div", "text-xs text-slate-400", "No official figure for this size"));
@@ -1342,7 +1558,39 @@
     return tr;
   }
 
+  const REX_FILL = [MAP_COLOUR.match, MAP_COLOUR.near, MAP_COLOUR.land, MAP_COLOUR.land];   // by rexBudgetGroup
+  function rexMap() {
+    const rows = rex.shown, budget = rex.budget, bed = rexBed(), fills = {}, marks = [];
+    rows.forEach((r, i) => {
+      fills[r.borough_code] = REX_FILL[rexBudgetGroup(r["rent_" + bed], budget)];
+      if (i < MAP_TOP) marks.push({ code: r.borough_code, kind: "rank", n: i + 1 });
+    });
+    drawMap("rent-explore-map", { label: "Map of London boroughs coloured by average rent against your budget", fills, marks, selected: rex.picked, onBorough: rexPick });
+    const legend = [{ colour: MAP_COLOUR.navy, n: 1, text: "First " + Math.min(MAP_TOP, rows.length) + " in the table below" }];
+    if (budget == null) legend.push({ colour: MAP_COLOUR.match, shape: "square", text: "Matches your filters" });
+    else legend.push({ colour: MAP_COLOUR.match, shape: "square", text: "Average rent within your budget" },
+                     { colour: MAP_COLOUR.near, shape: "square", text: "Up to 10% over" });
+    legend.push({ colour: MAP_COLOUR.land, shape: "square", text: budget == null ? "Filtered out, or no ONS figure" : "Over budget, filtered out, or no ONS figure" });
+    mapLegend("rent-explore-map", rows.length ? legend : legend.slice(-1));
+    const name = rex.picked && (lmap.data ? (lmap.data.boroughs.find((b) => b.code === rex.picked) || {}).name : null);
+    if (!name) return mapInfo("rent-explore-map", null, ["Tap a borough to see its figures."]);
+    const i = rows.findIndex((r) => r.borough_code === rex.picked), r = rows[i], rent = r && r["rent_" + bed];
+    const lines = !r ? ["Not in the list below: filtered out, or ONS publishes no average rent here."]
+      : [(rent == null ? "No official figure for this size" : gbp(rent) + " a month average for a " + rexBedLabel())
+         + (budget == null || rent == null ? "" : " · " + BUDGET_BADGE[rexBudgetGroup(rent, budget)][0].toLowerCase()), "No. " + (i + 1) + " of " + rows.length + " in the table below"];
+    const links = [{ place: name, text: "Open in Google Maps ↗" }];
+    if (r) links.unshift({ text: "Show in table", onclick: () => { const tr = [...$("rent-explore-body").children].find((x) => x.dataset.key === rex.picked); if (tr) tr.scrollIntoView({ block: "center", behavior: "smooth" }); } });
+    mapInfo("rent-explore-map", name, lines, links);
+  }
+  function rexPick(code) {
+    rex.picked = code;
+    for (const tr of $("rent-explore-body").children) tr.classList.toggle("bg-teal-50", tr.dataset.key === code);
+    rexMap();
+  }
+
   function rexRender(rows, budget) {
+    rex.shown = rows; rex.budget = budget;
+    rexMap();
     const body = $("rent-explore-body"); body.replaceChildren();
     for (const r of rows) body.append(rexRow(r, budget));
     if (!rows.length) {

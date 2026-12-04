@@ -45,6 +45,7 @@ from fastapi import APIRouter, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
+import london_map
 import offer_pack
 import rent_check
 import payments
@@ -287,6 +288,7 @@ def health():
             "payment_provider": payments.provider_name(),
         },
         "rent_check": rent_check.rents.health(),
+        "london_map": london_map.maps.health(),
     }
 
 
@@ -880,6 +882,7 @@ async def lifespan(_app: FastAPI):
     store.load(DATA_PATH)
     offer_pack.trend.load(TREND_PATH)
     rent_check.rents.load()
+    london_map.maps.load()
     yield
 
 
