@@ -63,6 +63,8 @@ AROUND_PCT = 10.0             # within +/-10% of the borough average = "around a
 WELL_ABOVE_PCT = 25.0
 NEARBY_MAX_KM = 10.0
 NEARBY_MAX = 3
+NEARBY_LOCAL_MAX_KM = 5.0     # room / studio with no local figure: nearby outward codes that have one
+NEARBY_LOCAL_MAX = 4
 WEEKLY_SUSPECT_RATIO = 0.45   # a "monthly" rent below 45% of the like-for-like average is probably weekly
 WEEKLY_SUSPECT_FLOOR = 350.0  # room / studio (no like-for-like average): below this a month is probably weekly
 MONTHLY_RENT_RANGE = (100.0, 50_000.0)
@@ -331,6 +333,31 @@ def _nearby(rs: RentStore, home_code: str, basis: str, home_mean: Optional[float
             "boroughs": rows[:NEARBY_MAX]}
 
 
+def _nearby_local(store, rs: RentStore, outward: str, bedroom: str, lat: Optional[float],
+                  lon: Optional[float]) -> dict:
+    """The closest outward codes (within 5 km) where ONS publishes a figure for this rent type, nearest first.
+
+    Used for a room or studio when the visitor's own outward code has no figure. Distances run from the
+    postcode to each outward code's centre. The figures are shown as they are, never used for a verdict.
+    """
+    rows = []
+    for code, types in rs.districts.items():
+        r = types.get(bedroom)
+        if code == outward or r is None:
+            continue
+        rec = store.get("outward", code) or {}
+        km = _haversine_km(lat, lon, _g(rec, "lat"), _g(rec, "long"))
+        if km is None or km > NEARBY_LOCAL_MAX_KM:
+            continue
+        rows.append({"outward_code": code, "distance_km": round(km, 1), "median_rent_gbp": r["median"],
+                     "p25_rent_gbp": r["p25"], "p75_rent_gbp": r["p75"], "sample_count": r["sample_count"],
+                     "small_sample": r["sample_count"] == SMALL_SAMPLE_COUNT,
+                     "lat": round(float(_g(rec, "lat")), 5), "long": round(float(_g(rec, "long")), 5)})
+    rows.sort(key=lambda r: (r["distance_km"], r["outward_code"]))
+    return {"bedrooms": bedroom, "label": SHORT_LABEL[bedroom], "max_km": NEARBY_LOCAL_MAX_KM,
+            "period_label": rs.district_period_label(), "areas": rows[:NEARBY_LOCAL_MAX]}
+
+
 def _checklist(monthly: float, ctx: Optional[dict], borough_name: str) -> List[dict]:
     weekly = monthly * MONTHS_PER_YEAR / WEEKS_PER_YEAR
     cap_weeks = 6 if monthly * MONTHS_PER_YEAR >= DEPOSIT_HIGH_RENT else 5
@@ -407,6 +434,7 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
     b_basis = bedroom if bedroom in BENCH_KEYS else REFERENCE_FOR[bedroom]
     b_mean = rs.mean(code, b_basis)
     like_for_like = local is not None or bedroom in BENCH_KEYS
+    local_ref = None if like_for_like else rs.district(outward, b_basis)
     basis = bedroom if like_for_like else b_basis
     warnings: List[str] = []
     notes: List[str] = []
@@ -432,7 +460,19 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
         "borough_rents": {k: (None if rs.mean(code, k) is None else int(rs.mean(code, k)))
                           for k in ("any",) + BENCH_KEYS},
         "borough_period_label": rs.period_label(),
+        # room / studio with no figure of its own: what a whole 1-bed home costs here, for scale only
+        "size_reference": None,
     }
+    if not like_for_like and (local_ref or b_mean is not None):
+        bench["size_reference"] = (
+            {"bedrooms": b_basis, "label": BEDROOM_LABEL[b_basis], "level": "outward", "area_label": outward,
+             "median_rent_gbp": local_ref["median"], "p25_rent_gbp": local_ref["p25"],
+             "p75_rent_gbp": local_ref["p75"], "period_label": f"{local_period}, ONS recorded rents"}
+            if local_ref else
+            {"bedrooms": b_basis, "label": BEDROOM_LABEL[b_basis], "level": "borough", "area_label": borough["name"],
+             "mean_rent_gbp": int(b_mean), "period_label": rs.period_label()})
+    nearby_local = (_nearby_local(store, rs, outward, bedroom, lat, lon)
+                    if not like_for_like and rs.districts else None)
     reference: Optional[float] = None
     if local:
         reference = float(local["median"])
@@ -472,17 +512,22 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
         if small:
             notes.append(f"Small local sample: ONS rounds counts to the nearest 10, so the {outward} {label} figure "
                          f"rests on roughly 5 to 14 rents. Treat it as a rough guide.")
+    elif bedroom not in BENCH_KEYS:
+        found = nearby_local["areas"] if nearby_local else []
+        bench["reason"] = (f"ONS recorded too few {label} rents in {outward} to publish a figure"
+                           + (f", so there is no verdict here. Recorded {label} rents in nearby postcode areas are "
+                              f"listed below as a rough guide." if found else
+                              f", and no postcode area within {NEARBY_LOCAL_MAX_KM:.0f} km has one either, so there "
+                              f"is no verdict here."))
+        ref = bench["size_reference"]
+        ref_v = None if ref is None else ref.get("median_rent_gbp") or ref.get("mean_rent_gbp")
+        if ref_v is not None and monthly > ref_v:
+            warnings.append(f"This {label} costs more than a typical whole 1-bed home in {ref['area_label']} "
+                            f"({_money(ref_v)} a month).")
     elif b_mean is None:
         bench["reason"] = (f"Insufficient official sample: ONS does not publish a local {label} rent for {outward} "
                            f"or an average rent for {borough['name']}"
                            + (f" {BEDROOM_LABEL[b_basis]} homes." if rs.mean(code, "any") else "."))
-    elif bedroom not in BENCH_KEYS:
-        bench["reason"] = (f"ONS has too few recorded {label} rents in {outward} to publish a local figure, and "
-                           f"borough averages cover 1 to 4+ bedroom homes only. The {borough['name']} 1-bed average "
-                           f"is shown for reference.")
-        if monthly > b_mean:
-            warnings.append(f"This {label} costs more than the average 1-bed home in "
-                            f"{borough['name']} ({_money(b_mean)} a month).")
     else:
         reference = float(b_mean)
         diff = monthly - b_mean
@@ -519,12 +564,17 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
                   "bedroom_type": bedroom, "bedroom_label": BEDROOM_LABEL[bedroom]},
         "benchmark": bench,
         "context": ctx,
-        "cheaper_boroughs": _nearby(rs, code, b_basis, b_mean, monthly, lat, lon),
+        "cheaper_boroughs": (_nearby(rs, code, b_basis, b_mean, monthly, lat, lon) if bedroom in BENCH_KEYS else
+                             {"basis_bedrooms": b_basis, "saving_basis": None, "max_km": NEARBY_MAX_KM, "boroughs": [],
+                              "skipped": f"ONS borough averages cover whole 1- to 4+ bedroom homes only, so there "
+                                         f"is no borough comparison for a {label}."}),
+        "nearby_local": nearby_local,
         "deposit": {"cap_weeks": cap_weeks, "max_deposit_gbp": int(round(weekly * cap_weeks)),
                     "max_holding_deposit_gbp": int(round(weekly)), "max_rent_in_advance_gbp": int(round(monthly))},
         "checklist": _checklist(monthly, ctx, borough["name"]),
         "warnings": warnings,
-        "source": rs.district_source() if local else rs.borough_source(),   # what the verdict is based on
+        # what the verdict (or, for a room / studio with no figure, the figures shown) is based on
+        "source": rs.district_source() if local or (not like_for_like and rs.districts) else rs.borough_source(),
         "borough_source": rs.borough_source(),                              # the borough averages shown alongside
         "disclaimer": DISCLAIMER,
     }
@@ -659,12 +709,15 @@ class _TenantDoc(offer_pack._Doc):
         pdf.rect(0, 0, self.W, 22, style="F")
         white, pale = (255, 255, 255), (203, 213, 225)
         self.text(M, 6, self.cw, 6, PRODUCT_NAME, 14, True, white)
-        local = c["benchmark"]["level"] == "outward"
+        b = c["benchmark"]
+        local = b["level"] == "outward"
+        recorded = not local and not b["like_for_like"] and bool(b.get("local_period_label"))  # room / studio, no figure
         self.text(M, 13.5, self.cw, 5, "Official UK government open data"
-                  + ("" if local else " · borough averages"), 8, False, pale)
+                  + ("" if local or recorded else " · borough averages"), 8, False, pale)
         self.text(M, 6, self.cw, 6, f"{c['postcode']} · {c['input']['bedroom_label']}", 11, True, white, "R")
         self.text(M, 13.5, self.cw, 5, f"Generated {dt.date.today():%d %B %Y} · "
-                  + (c["benchmark"]["period_label"] if local else f"rents for {c['benchmark']['period_label']}"),
+                  + (b["period_label"] if local else f"recorded rents {b['local_period_label']}" if recorded
+                     else f"rents for {b['period_label']}"),
                   8, False, pale, "R")
         self.text(M, 28, self.cw, 8, f"{n}  {title}", 16, True, NAVY)
         pdf.set_draw_color(*RULE)
@@ -695,15 +748,19 @@ class _TenantDoc(offer_pack._Doc):
         """Where the postcode is, its borough and the boroughs listed beside the map. Returns the bottom edge."""
         c, pdf = self.c, self.pdf
         near = c["cheaper_boroughs"]["boroughs"]
+        areas = (c.get("nearby_local") or {}).get("areas") or []
         fills = {c["borough"]["code"]: MAP_HOME}
         marks = []
         for i, r in enumerate(near, 1):
             fills[r["borough_code"]] = MAP_NEAR
             marks.append({"code": r["borough_code"], "rgb": MAP_NUMBER, "r": 1.6, "label": i})
+        for i, a in enumerate(areas, 1):
+            marks.append({"lat": a["lat"], "long": a["long"], "rgb": MAP_NUMBER, "r": 1.6, "label": i})
         marks.append({"lat": c["location"]["lat"], "long": c["location"]["long"], "rgb": AMBER, "r": 1.3})
         y += london_map.maps.draw(pdf, x, y, w, fills, marks) + 1
         y = self.para(x, y, w, 3.1, f"Orange dot: {c['outward_code']}. Grey: {c['borough']['name']}."
-                      + (" Green: the boroughs listed." if near else ""), 6.4, False, SLATE) + 0.6
+                      + (" Green: the boroughs listed." if near else " Numbers: the areas listed." if areas else ""),
+                      6.4, False, SLATE) + 0.6
         label = f"Open {c['outward_code']} in Google Maps"
         self.text(x, y, w, 3.6, label, 7, True, TEAL)
         link_w = pdf.get_string_width(label) + 1
@@ -718,7 +775,7 @@ class _TenantDoc(offer_pack._Doc):
         b, inp, bor = c["benchmark"], c["input"], c["borough"]
         y = self.h2(y, f"Average monthly rents in {bor['name']} ({b['borough_period_label']})")
         rows = [(k, b["borough_rents"].get(k)) for k in BENCH_KEYS]
-        top = max([v for _, v in rows if v] + [inp["monthly_rent_gbp"]]) * 1.08
+        top = max([v for _, v in rows if v] + ([inp["monthly_rent_gbp"]] if b["like_for_like"] else [])) * 1.08
         label_w, bar_x = 26, M + 28
         bar_w = cw - 28 - 24
         for k, v in rows:
@@ -732,12 +789,12 @@ class _TenantDoc(offer_pack._Doc):
                 self.text(bar_x + bar_w + 2, y, 22, 6, _money(v), 9, mine, INK)
             else:
                 self.text(bar_x + 2, y, bar_w, 6, "insufficient official sample", 8, False, SLATE)
-            if mine:
+            if mine and b["like_for_like"]:
                 self.marker(bar_x + bar_w * min(inp["monthly_rent_gbp"], top) / top, y)
             y += 7.2
-        return self.para(M, y + 0.5, cw, 3.8, "Orange line = your rent." + (
-            "" if b["like_for_like"] else f" There is no official {SHORT_LABEL[inp['bedroom_type']]} figure here, "
-            f"so it is drawn on the 1-bed row for reference only."), 7.5, False, SLATE) + 5
+        return self.para(M, y + 0.5, cw, 3.8, "Orange line = your rent." if b["like_for_like"] else
+                         f"Whole homes only. There is no official {SHORT_LABEL[inp['bedroom_type']]} figure here, so "
+                         f"your rent is not marked on these.", 7.5, False, SLATE) + 5
 
     def marker(self, x: float, y: float) -> None:
         pdf = self.pdf
@@ -747,22 +804,28 @@ class _TenantDoc(offer_pack._Doc):
         pdf.set_line_width(0.2)
 
     def local_chart(self, y: float) -> float:
-        """Six rent types for the outward code: a band from the 25th to 75th percentile, a tick at the median."""
+        """Six rent types for the outward code: a band from the 25th to 75th percentile, a tick at the median.
+
+        For a room or studio with no figure of its own the chart still shows the other sizes, with nothing marked.
+        """
         c, pdf, M, cw = self.c, self.pdf, self.M, self.cw
         b, inp = c["benchmark"], c["input"]
-        y = self.h2(y, f"Typical monthly rents in {b['area_label']} ({b['period_label']})")
+        marked = b["like_for_like"]
+        period = b["period_label"] if marked else f"{b['local_period_label']}, ONS recorded rents"
+        y = self.h2(y, f"Typical monthly rents in {c['outward_code']} ({period})")
         rows = [(k, (b["local_rents"] or {}).get(k)) for k in LOCAL_KEYS]
         # a range chart, so the axis need not start at zero: it runs from just under the lowest figure
         mine_v = inp["monthly_rent_gbp"]
-        lo = min([(r["p25"] or r["median"]) for _, r in rows if r] + [mine_v]) * 0.85
-        hi = max([(r["p75"] or r["median"]) for _, r in rows if r] + [mine_v]) * 1.05
+        yours = [mine_v] if marked else []
+        lo = min([(r["p25"] or r["median"]) for _, r in rows if r] + yours) * 0.85
+        hi = max([(r["p75"] or r["median"]) for _, r in rows if r] + yours) * 1.05
         label_w, bar_x = 26, M + 28
         bar_w = cw - 28 - 46
 
         def at(v):
             return bar_x + bar_w * (min(max(v, lo), hi) - lo) / (hi - lo)
         for k, r in rows:
-            mine = k == b["basis_bedrooms"]
+            mine = marked and k == b["basis_bedrooms"]
             self.text(M, y, label_w, 5.6, SHORT_LABEL[k].capitalize(), 9, mine, INK)
             pdf.set_fill_color(*LIGHT)
             pdf.rect(bar_x, y + 0.7, bar_w, 4.2, style="F")
@@ -788,8 +851,9 @@ class _TenantDoc(offer_pack._Doc):
                 self.marker(at(mine_v), y - 0.2)
             y += 6.3
         return self.para(M, y + 0.5, cw, 3.7, "Bar = the middle half of recorded rents (25th to 75th percentile); "
-                         "white line and figure = median; orange line = your rent. Rooms are rooms in shared homes.",
-                         7.5, False, SLATE) + 4.5
+                         "white line and figure = median; " + ("orange line = your rent. Rooms are rooms in shared homes."
+                         if marked else f"there is no {SHORT_LABEL[inp['bedroom_type']]} figure here, so your rent is "
+                         f"not marked."), 7.5, False, SLATE) + 4.5
 
     # -- page 1: the rent ---------------------------------------------------
     def page1(self):
@@ -803,6 +867,15 @@ class _TenantDoc(offer_pack._Doc):
         # headline
         if not b["available"]:
             line = b["reason"] or ""
+            ref = b.get("size_reference")
+            if ref:
+                what = SHORT_LABEL[inp["bedroom_type"]]
+                line += (f" For scale, a whole {ref['label']} home in {ref['area_label']} "
+                         + ((f"typically rents for {_money(ref['p25_rent_gbp'])} to {_money(ref['p75_rent_gbp'])} a "
+                             f"month (median {_money(ref['median_rent_gbp'])})." if ref["p25_rent_gbp"] is not None else
+                             f"has a median rent of {_money(ref['median_rent_gbp'])} a month.")
+                            if ref["level"] == "outward" else f"rents for {_money(ref['mean_rent_gbp'])} a month on average.")
+                         + f" A {what} usually costs less than a whole home.")
         elif b["method"] == "quartile_range":
             out = b["outside_range_gbp"]
             line = (f"Typical {size} rent in {area}: {_money(b['p25_rent_gbp'])} to {_money(b['p75_rent_gbp'])} a "
@@ -826,7 +899,8 @@ class _TenantDoc(offer_pack._Doc):
         colour = SLATE if b["advert_allowance"] else VERDICT_COLOUR.get(b["verdict"], SLATE)
         pdf.set_fill_color(*colour)
         pdf.rect(M, y, 1.6, box_h, style="F")
-        head = b["verdict_label"] or "No like-for-like official figure"
+        head = b["verdict_label"] or (f"No official {SHORT_LABEL[inp['bedroom_type']]} rent for {c['outward_code']}"
+                                      if not b["like_for_like"] else "No official figure")
         self.text(M + 5, y + 3, cw - 10, 6, head, 15, True, colour)
         rent_line = f"Your rent: {_money(mine)} a month"
         if inp["rent_period"] == "pw":
@@ -837,23 +911,47 @@ class _TenantDoc(offer_pack._Doc):
 
         basis = "exact postcode" if bor["match"] == "postcode" else f"most of {c['outward_code']} is in this borough"
         small = f"Borough: {bor['name']} ({basis}). " + (" ".join(b["notes"]) if b["notes"] else "")
-        if not local:
+        if not local and b["like_for_like"]:
             small += (" " if b["notes"] else "") + ("An average covers every home of that size in the borough, new "
                                                     "lets and existing tenancies, so a newly advertised or "
                                                     "better-located home often costs more.")
         y = self.para(M, y, cw, 3.7, small, 7.6, False, SLATE) + 3.5
 
-        if local:
+        if local or (not b["like_for_like"] and b["local_rents"]):
             y = self.local_chart(y)
         else:
             y = self.borough_chart(y)
 
         # cheaper boroughs: the list on the left, a small map of where they are on the right
-        near = c["cheaper_boroughs"]
-        y = self.h2(y, f"Nearby boroughs with a lower average ({BEDROOM_LABEL[near['basis_bedrooms']]})")
+        near, nl = c["cheaper_boroughs"], c.get("nearby_local")
+        y = self.h2(y, f"Recorded {nl['label']} rents nearby ({nl['period_label']})" if nl else
+                    "Where this is" if near.get("skipped") else
+                    f"Nearby boroughs with a lower average ({BEDROOM_LABEL[near['basis_bedrooms']]})")
         mapped = london_map.maps.loaded and bool(c.get("location"))
         col, top = (cw - MAP_W - 6, y) if mapped else (cw, y)       # width left for the list
-        if near["boroughs"]:
+        if nl and nl["areas"]:
+            x_name, x_km, x_rent = (M + 5.5, M + col * 0.30, M + col * 0.48) if mapped else (M, M + 40, M + 70)
+            for i, a in enumerate(nl["areas"], 1):
+                if mapped:
+                    self.badge(M + 1.9, y + 2.75, i)
+                self.text(x_name, y, x_km - x_name - 1, 5.5, a["outward_code"], 9.5, True, INK)
+                self.text(x_km, y, 30, 5.5, f"{a['distance_km']:.1f} km", 8.5, False, SLATE)
+                self.text(x_rent, y, 60, 5.5, f"median {_money(a['median_rent_gbp'])}", 9.5, True, INK)
+                rng = (f"{_money(a['p25_rent_gbp'])} to {_money(a['p75_rent_gbp'])}" if a["p25_rent_gbp"] is not None
+                       else f"about {a['sample_count']} rents")
+                self.text(M, y, col, 5.5, rng, 8.5, False, SLATE, "R")
+                y += 6.2
+            y = self.para(M, y + 0.5, col, 3.8, f"Postcode areas within {nl['max_km']:.0f} km where ONS published a "
+                          f"{nl['label']} figure, nearest first; range = the middle half of recorded rents. Small "
+                          f"samples, so a rough guide, not a verdict."
+                          + (" Room adverts usually include bills and are often 10% to 30% higher."
+                             if nl["bedrooms"] == "room" else ""), 7.5, False, SLATE)
+        elif nl:
+            y = self.para(M, y, col, 4.2, f"No postcode area within {nl['max_km']:.0f} km has a published "
+                          f"{nl['label']} figure.", 8.5, False, SLATE)
+        elif near.get("skipped"):
+            y = self.para(M, y, col, 4.2, near["skipped"], 8.5, False, SLATE)
+        elif near["boroughs"]:
             versus = "the " + bor["name"] + " average" if near["saving_basis"] == "borough_average" else "your rent"
             x_name, x_km, x_rent = (M + 5.5, M + col * 0.42, M + col * 0.56) if mapped else (M, M + 70, M + 100)
             for i, r in enumerate(near["boroughs"], 1):

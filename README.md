@@ -101,7 +101,14 @@ The benchmark is chosen in this order:
 2. **Borough average** (`data/london_rents.csv`, ONS Price Index of Private Rents) for 1, 2, 3 and 4+
    bedrooms when the outward code has no usable row: within ±10% = around average, above 10% = above,
    above 25% = well above.
-3. **Room or studio with no local row**: no verdict; the borough 1-bed average is shown for reference.
+3. **Room or studio with no local row**: no verdict. The result says plainly that ONS publishes no figure
+   for that type here and lists up to four outward codes within 5 km that do (`nearby_local`, nearest first,
+   figures unadjusted, numbered on the map). For scale it also gives a whole 1-bed home's rent in the same
+   outward code (or the borough 1-bed average when there is none) in `benchmark.size_reference`; your rent
+   is not marked on whole-home figures.
+
+Borough averages cover whole 1- to 4+ bedroom homes only, so a room or studio never gets the "nearby
+boroughs with a lower average" list (`cheaper_boroughs.skipped` says why).
 
 Rooms get one extra rule. Advertised room rents usually include bills and sit above ONS recorded rents (in a
 December 2026 check against published advert averages for 51 postcodes, adverts were typically 18% above the

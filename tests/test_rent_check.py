@@ -140,18 +140,47 @@ def test_city_of_london_has_no_benchmark_but_still_answers(client):
 
 @pytest.mark.parametrize("kind", ["room", "studio"])
 def test_room_and_studio_have_reference_only(client, kind):
-    """No local row for a room or studio: no verdict, the borough 1-bed average for reference."""
+    """No local row for a room or studio: no verdict, no borough comparison, nearby recorded rents instead."""
     assert snapshot()[("E20", kind)]["low_sample"] == "1"
     d = post(client, {**E20, "rent": 900, "bedroom_type": kind}).json()
     b = d["benchmark"]
     assert b["available"] is False and b["like_for_like"] is False and b["verdict"] is None
     assert b["level"] == "borough" and b["method"] is None
     assert b["basis_bedrooms"] == "1" and b["mean_rent_gbp"] == borough_mean("Newham", "1")
-    assert "1-bed average" in b["reason"]
+    assert f"too few {kind} rents in E20" in b["reason"] and "nearby postcode areas" in b["reason"]
+    ref = b["size_reference"]                                   # E20's own 1-bed figure, for scale only
+    assert ref["level"] == "outward" and ref["median_rent_gbp"] == int(snapshot()[("E20", "1")]["median_rent_pcm"])
+    assert d["cheaper_boroughs"]["boroughs"] == [] and "whole 1- to 4+ bedroom homes" in d["cheaper_boroughs"]["skipped"]
+    areas = d["nearby_local"]["areas"]
+    assert areas and d["nearby_local"]["bedrooms"] == kind
     assert d["checklist"] and d["context"]
     assert not any("'pw'" in w for w in d["warnings"])      # a £900 room is not mistaken for a weekly rent
     low = post(client, {**E20, "rent": 220, "bedroom_type": kind}).json()
     assert any("'pw'" in w for w in low["warnings"])
+
+
+def test_room_without_a_figure_lists_the_nearest_areas_that_have_one(client):
+    """E3 room: the closest outward codes (within 5 km) with a published room figure, nearest first, as ONS gives them."""
+    d = post(client, {"postcode": "E3 4PE", "rent": 1000, "bedroom_type": "room"}).json()
+    nl = d["nearby_local"]
+    assert nl["bedrooms"] == "room" and nl["max_km"] == 5.0 and 1 <= len(nl["areas"]) <= 4
+    km = [a["distance_km"] for a in nl["areas"]]
+    assert km == sorted(km) and km[-1] <= 5.0
+    rows = snapshot()
+    for a in nl["areas"]:
+        row = rows[(a["outward_code"], "room")]
+        assert row["low_sample"] == "0" and a["median_rent_gbp"] == int(row["median_rent_pcm"])   # unadjusted
+        assert a["outward_code"] != "E3" and a["lat"] and a["long"]
+    assert [a["outward_code"] for a in nl["areas"]][:2] == ["E2", "E1"]
+    assert not any("1-bed" in w for w in d["warnings"])          # £1,000 is below a whole E3 1-bed
+    pricey = post(client, {"postcode": "E3 4PE", "rent": 1900, "bedroom_type": "room"}).json()
+    assert any("costs more than a typical whole 1-bed home in E3" in w for w in pricey["warnings"])
+    # a like-for-like room keeps its verdict, with no borough list and no nearby list
+    e14 = post(client, {"postcode": "E14", "rent": 850, "bedroom_type": "room"}).json()
+    assert e14["benchmark"]["available"] is True and e14["nearby_local"] is None and e14["cheaper_boroughs"]["skipped"]
+    # whole homes are unchanged
+    two = post(client, E15).json()
+    assert two["nearby_local"] is None and "skipped" not in two["cheaper_boroughs"]
 
 
 def test_outward_code_uses_majority_borough(client):
@@ -237,7 +266,7 @@ def test_room_with_a_local_figure_gets_a_verdict(client):
     assert b["available"] is True and b["like_for_like"] is True and b["basis_bedrooms"] == "room"
     assert b["level"] == "outward" and b["method"] == "quartile_range" and b["reason"] is None
     assert b["median_rent_gbp"] == int(row["median_rent_pcm"]) and b["verdict"] == "around"
-    assert d["cheaper_boroughs"]["basis_bedrooms"] == "1"      # borough tables have no room figure
+    assert d["cheaper_boroughs"]["boroughs"] == [] and d["cheaper_boroughs"]["skipped"]   # borough tables have no room figure
     assert not any("1-bed home" in w for w in d["warnings"])
 
 
@@ -292,9 +321,11 @@ def test_room_without_a_local_figure_falls_back_to_reference_only(client):
     assert b["available"] is False and b["like_for_like"] is False and b["verdict"] is None
     assert b["level"] == "borough" and b["method"] is None and b["median_rent_gbp"] is None
     assert b["basis_bedrooms"] == "1" and b["mean_rent_gbp"] == borough_mean("Tower Hamlets", "1")
-    assert "too few recorded room rents in E3" in b["reason"] and "1-bed average" in b["reason"]
+    assert "too few room rents in E3" in b["reason"] and "no verdict" in b["reason"]
+    ref = b["size_reference"]
+    assert (ref["area_label"], ref["median_rent_gbp"]) == ("E3", int(snapshot()[("E3", "1")]["median_rent_pcm"]))
     assert b["local_rents"]["room"] is None and b["local_rents"]["1"] is not None
-    assert "Price Index of Private Rents" in d["source"]["source"]
+    assert "Private rental market in London" in d["source"]["source"]     # the figures shown are recorded rents
     assert d["context"] and len(d["checklist"]) >= 8
 
 
@@ -352,6 +383,8 @@ def test_app_still_works_without_the_snapshot_file(client, tmp_path):
     {"postcode": "E14", "rent": 1100, "bedroom_type": "room"},                          # room advert allowance
     {"postcode": "E20", "rent": 450, "rent_period": "pw", "bedroom_type": "3"},         # borough fallback, weekly
     {"postcode": "E3", "rent": 2400, "bedroom_type": "room"},                           # reference only + warning
+    {"postcode": "E3 4PE", "rent": 1000, "bedroom_type": "room"},                       # four nearby room areas
+    {"postcode": "E20", "rent": 1200, "bedroom_type": "studio"},                        # nearby studio areas
     {"postcode": "EC3N 1BL", "rent": 2500, "bedroom_type": "1"},                        # no benchmark at all
 ])
 def test_tenant_pack_stays_on_two_pages(client, body):

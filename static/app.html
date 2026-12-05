@@ -248,13 +248,13 @@
       </div>
 
       <div class="mt-6 grid gap-4 lg:grid-cols-2">
-        <div class="card p-5">
+        <div id="rr-bars-card" class="card p-5">
           <h3 id="rr-bars-title" class="eyebrow"></h3>
           <div id="rr-bars" class="mt-4 space-y-3"></div>
           <p id="rr-bars-note" class="mt-4 text-xs leading-snug text-slate-500"></p>
         </div>
-        <div class="card p-5">
-          <h3 class="eyebrow">Nearby boroughs with a lower average</h3>
+        <div id="rr-near-card" class="card p-5">
+          <h3 id="rr-near-title" class="eyebrow">Nearby boroughs with a lower average</h3>
           <ul id="rr-near" class="mt-3 divide-y divide-slate-100"></ul>
           <p id="rr-near-note" class="mt-3 text-xs leading-snug text-slate-500"></p>
         </div>
@@ -1040,7 +1040,9 @@
     $("rr-borough").textContent = bor.name;
     const local = b.level === "outward", size = SHORT_BED[b.basis_bedrooms];
     const where = bor.match === "postcode" ? "matched from the exact postcode" : "most of " + d.outward_code + " is in this borough";
-    $("rr-basis").textContent = local
+    $("rr-basis").textContent = !b.like_for_like && d.nearby_local
+      ? "Rents: ONS recorded rents for " + d.outward_code + " and nearby postcode areas, " + b.local_period_label + ". Borough: " + bor.name + " (" + where + ")."
+      : local
       ? "Rents: " + PLURAL_BED[b.basis_bedrooms] + " in " + b.area_label + ", " + b.period_label + ". Borough: " + bor.name + " (" + where + ")."
       : "Rents: " + bor.name + " borough average, " + b.period_label + " (ONS). Borough " + where + ".";
 
@@ -1049,7 +1051,7 @@
     $("rr-headline").style.borderLeftColor = VERDICT_EDGE[tone];
     const badge = $("rr-badge");
     badge.className = "inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset " + TONE[tone];
-    badge.textContent = b.available ? b.verdict_label : "No like-for-like official figure";
+    badge.textContent = b.available ? b.verdict_label : b.like_for_like ? "No official figure" : "No verdict: too few recorded " + SHORT_BED[inp.bedroom_type] + " rents";
     const yours = gbp(mine) + " a month" + (inp.rent_period === "pw" ? " (" + gbp(inp.rent) + " a week)" : "");
     const diff = b.difference_gbp, dir = diff > 0 ? "above" : "below";
     if (b.method === "quartile_range") {
@@ -1069,8 +1071,17 @@
       $("rr-sentence").textContent = "Your rent is " + yours + ". The average " + b.basis_label + " home in " + bor.name + " rents for " +
         gbp(b.mean_rent_gbp) + " a month" + (diff === 0 ? "." : ", so yours is " + Math.abs(b.difference_pct).toFixed(0) + "% " + dir + " it.") +
         " An average covers every home of that size in the borough, so a newly listed or better-located home often costs more.";
+    } else if (!b.like_for_like) {
+      // a room or studio with no figure of its own: say so, and keep whole-home rents out of the headline
+      const ref = b.size_reference, what = SHORT_BED[inp.bedroom_type];
+      $("rr-big").textContent = "No official " + what + " rent for " + d.outward_code;
+      $("rr-sentence").textContent = "Your rent is " + yours + ". " + (b.reason || "") + (!ref ? ""
+        : " For scale, a whole " + ref.label + " home in " + ref.area_label + (ref.level === "outward"
+          ? (ref.p25_rent_gbp != null ? " typically rents for " + gbp(ref.p25_rent_gbp) + " to " + gbp(ref.p75_rent_gbp) + " a month (median " + gbp(ref.median_rent_gbp) + ")."
+                                      : " has a median rent of " + gbp(ref.median_rent_gbp) + " a month.")
+          : " rents for " + gbp(ref.mean_rent_gbp) + " a month on average.") + " A " + what + " usually costs less than a whole home.");
     } else {
-      $("rr-big").textContent = b.mean_rent_gbp == null ? "Insufficient official sample" : gbp(b.mean_rent_gbp) + " a month for a 1-bed";
+      $("rr-big").textContent = "Insufficient official sample";
       $("rr-sentence").textContent = "Your rent is " + yours + ". " + (b.reason || "");
     }
     // the published figures, unadjusted
@@ -1100,17 +1111,19 @@
       mark.title = "Your rent: " + gbp(mine);
       track.append(mark);
     };
-    if (local) {
+    const sizesHere = local || (!b.like_for_like && b.local_rents);    // this outward code's own figures by size
+    if (sizesHere) {
       // outward code: a band from the lower to the upper quartile with a tick at the median
-      $("rr-bars-title").textContent = "Typical monthly rents in " + b.area_label;
+      $("rr-bars-title").textContent = "Typical monthly rents in " + d.outward_code;
       const rows = LOCAL_ORDER.map((k) => [k, b.local_rents[k]]);
       // a range chart, so the axis need not start at zero: it runs from just under the lowest figure
       const have = rows.filter((x) => x[1]).map((x) => x[1]);
-      const lo = Math.min(mine, ...have.map((r) => r.p25 || r.median)) * 0.85;
-      const hi = Math.max(mine, ...have.map((r) => r.p75 || r.median)) * 1.05;
+      const scale = b.like_for_like ? [mine] : [];                 // the axis takes in your rent only when it is marked
+      const lo = Math.min(...scale, ...have.map((r) => r.p25 || r.median)) * 0.85;
+      const hi = Math.max(...scale, ...have.map((r) => r.p75 || r.median)) * 1.05;
       const pos = (v) => 100 * (Math.min(Math.max(v, lo), hi) - lo) / (hi - lo);
       for (const [k, r] of rows) {
-        const on = k === b.basis_bedrooms;
+        const on = b.like_for_like && k === b.basis_bedrooms;
         const rowEl = el("div", "grid grid-cols-[3.5rem_minmax(0,1fr)_6.2rem] items-center gap-3 text-sm");
         rowEl.append(el("span", on ? "font-semibold text-navy" : "text-slate-500", LOCAL_LABEL[k]));
         const track = el("div", "relative h-3 rounded-full bg-slate-100");
@@ -1138,12 +1151,15 @@
         rowEl.append(track, right);
         bars.append(rowEl);
       }
-      $("rr-bars-note").textContent = "Bar = the middle half of recorded rents (lower to upper quartile), white line and figure = median, orange line = your rent (" +
-        gbp(mine) + "). " + b.period_label + ". Rooms are rooms in shared homes.";
+      $("rr-bars-note").textContent = b.like_for_like
+        ? "Bar = the middle half of recorded rents (lower to upper quartile), white line and figure = median, orange line = your rent (" +
+          gbp(mine) + "). " + b.period_label + ". Rooms are rooms in shared homes."
+        : "Bar = the middle half of recorded rents (lower to upper quartile), white line and figure = median. " + b.local_period_label +
+          ", ONS recorded rents. There is no " + SHORT_BED[inp.bedroom_type] + " figure here, so your rent is not marked on these.";
     } else {
       $("rr-bars-title").textContent = "Average monthly rent in " + bor.name;
       const vals = Object.keys(BED_LABEL).map((k) => b.borough_rents[k]).filter((x) => x != null);
-      const top = Math.max(mine, ...vals) * 1.08;
+      const top = Math.max(...(b.like_for_like ? [mine] : []), ...vals) * 1.08;
       for (const k of Object.keys(BED_LABEL)) {
         const v = b.borough_rents[k], on = k === b.basis_bedrooms;
         const rowEl = el("div", "grid grid-cols-[3.5rem_minmax(0,1fr)_4.2rem] items-center gap-3 text-sm");
@@ -1154,18 +1170,34 @@
           fill.style.width = (100 * v / top).toFixed(1) + "%";
           track.append(fill);
         }
-        if (on) marker(track, 100 * Math.min(mine, top) / top);
+        if (on && b.like_for_like) marker(track, 100 * Math.min(mine, top) / top);
         rowEl.append(track, el("span", "num text-right " + (on ? "font-semibold text-navy" : "text-slate-600"), v == null ? "—" : gbp(v)));
         bars.append(rowEl);
       }
       $("rr-bars-note").textContent = vals.length === 0 ? "Insufficient official sample: ONS does not publish rents for " + bor.name + "."
-        : "Orange line = your rent (" + gbp(mine) + "). Borough averages for " + b.borough_period_label + "." +
-          (b.like_for_like ? "" : " There is no official " + SHORT_BED[inp.bedroom_type] + " figure here, so it is shown against 1-bed homes for reference only.");
+        : b.like_for_like ? "Orange line = your rent (" + gbp(mine) + "). Borough averages for " + b.borough_period_label + "."
+        : "Borough averages for " + b.borough_period_label + ", whole homes only. There is no " + SHORT_BED[inp.bedroom_type] + " figure here, so your rent is not marked on these.";
     }
 
-    // cheaper boroughs
-    const near = d.cheaper_boroughs, list = $("rr-near"); list.replaceChildren();
-    for (const r of near.boroughs) {
+    // cheaper boroughs (whole homes), or for a room / studio with no figure: the same type nearby
+    const near = d.cheaper_boroughs, list = $("rr-near"), nl = d.nearby_local; list.replaceChildren();
+    const nearCard = !near.skipped || nl != null;
+    $("rr-near-card").classList.toggle("hidden", !nearCard);
+    $("rr-bars-card").classList.toggle("lg:col-span-2", !nearCard);
+    $("rr-near-title").textContent = nl ? "Recorded " + nl.label + " rents nearby" : "Nearby boroughs with a lower average";
+    for (const [i, a] of (nl ? nl.areas : []).entries()) {
+      const li = el("li", "flex items-center justify-between gap-3 py-2.5");
+      const left = el("div", "flex min-w-0 items-center gap-2.5");
+      const n = el("span", "num flex h-5 w-5 flex-none items-center justify-center rounded-full bg-teal-700 text-[11px] font-semibold text-white", String(i + 1));
+      const txt = el("div", "min-w-0");
+      txt.append(el("p", "font-semibold text-navy", a.outward_code),
+                 el("p", "num text-xs text-slate-500", num(a.distance_km, 1) + " km away · about " + a.sample_count + " rents" +
+                    (a.p25_rent_gbp != null ? " · middle half " + gbp(a.p25_rent_gbp) + "–" + gbp(a.p75_rent_gbp) : "")));
+      left.append(n, txt);
+      li.append(left, el("span", "num whitespace-nowrap text-sm font-semibold text-navy", gbp(a.median_rent_gbp) + " median"));
+      list.append(li);
+    }
+    for (const r of nl ? [] : near.boroughs) {
       const li = el("li", "flex items-center justify-between gap-3 py-2.5");
       const left = el("div", "min-w-0");
       left.append(el("p", "font-semibold text-navy", r.borough_name),
@@ -1174,7 +1206,12 @@
       list.append(li);
     }
     const sizeLabel = BED_LABEL[near.basis_bedrooms] || "";
-    $("rr-near-note").textContent = near.boroughs.length
+    $("rr-near-note").textContent = nl
+      ? (nl.areas.length
+        ? "Postcode areas within " + nl.max_km + " km where ONS published a " + nl.label + " figure, nearest first. " + nl.period_label +
+          ", recorded rents, unadjusted. Small samples, so a rough guide, not a verdict." + (nl.bedrooms === "room" ? " Room adverts usually include bills and are often 10% to 30% higher." : "")
+        : "No postcode area within " + nl.max_km + " km has a published " + nl.label + " figure.")
+      : near.boroughs.length
       ? sizeLabel + " borough averages for " + b.borough_period_label + " within " + near.max_km + " km, compared with " + (near.saving_basis === "borough_average" ? "the " + bor.name + " average" : "your rent") +
         (local ? ". This is a separate ONS series, not comparable with the local figures." : ".") +
         " Homes differ between boroughs, so treat this as where to look, not a guaranteed saving."
@@ -1224,13 +1261,17 @@
       const fills = { [bor.code]: MAP_COLOUR.home }, marks = [], legend = [
         { colour: MAP_COLOUR.amber, size: 11, text: d.postcode + (d.postcode === d.outward_code ? " area" : "") },
         { colour: MAP_COLOUR.home, shape: "square", text: bor.name }];
+      (nl ? nl.areas : []).forEach((a, i) => {
+        marks.push({ lat: a.lat, long: a.long, kind: "number", n: i + 1 });
+        legend.push({ colour: MAP_COLOUR.teal2, n: i + 1, text: a.outward_code + ": " + nl.label + " median " + gbp(a.median_rent_gbp) });
+      });
       near.boroughs.forEach((r, i) => {
         fills[r.borough_code] = MAP_COLOUR.match;
         marks.push({ code: r.borough_code, kind: "number", n: i + 1 });
         legend.push({ colour: MAP_COLOUR.teal2, n: i + 1, text: r.borough_name + ": lower " + sizeLabel + " average" });
       });
       marks.push({ lat: d.location.lat, long: d.location.long, kind: "focus" });
-      drawMap("rr-map", { label: "Map of London showing where " + d.outward_code + " is" + (near.boroughs.length ? " and nearby boroughs with a lower average rent" : ""), fills, marks });
+      drawMap("rr-map", { label: "Map of London showing where " + d.outward_code + " is" + (nl && nl.areas.length ? " and nearby areas with a recorded " + nl.label + " rent" : near.boroughs.length ? " and nearby boroughs with a lower average rent" : ""), fills, marks });
       mapLegend("rr-map", legend);
       mapInfo("rr-map", null, [], [{ place: d.outward_code, text: "Open " + d.outward_code + " in Google Maps ↗" }]);
     }
