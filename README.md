@@ -101,11 +101,21 @@ The benchmark is chosen in this order:
 2. **Borough average** (`data/london_rents.csv`, ONS Price Index of Private Rents) for 1, 2, 3 and 4+
    bedrooms when the outward code has no usable row: within ±10% = around average, above 10% = above,
    above 25% = well above.
-3. **Room or studio with no local row**: no verdict. The result says plainly that ONS publishes no figure
-   for that type here and lists up to four outward codes within 5 km that do (`nearby_local`, nearest first,
-   figures unadjusted, numbered on the map). For scale it also gives a whole 1-bed home's rent in the same
-   outward code (or the borough 1-bed average when there is none) in `benchmark.size_reference`; your rent
-   is not marked on whole-home figures.
+3. **Room or studio with no local row: the borough from the same release**
+   (`data/london_rent_snapshot_borough.csv`, the borough table of the same ONS workbook, built by the same
+   script). Same data and method as rule 1, so the verdict works the same way, with `benchmark.level` =
+   `borough_recorded`, the borough's six rent types in `benchmark.borough_recorded_rents` and a note saying
+   the outward code had too few rents. Room figures exist for 32 of 33 boroughs (not the City of London) and
+   studio figures for all 33. Never blended with the Price Index of Private Rents.
+   Up to four outward codes within 5 km that do have a figure for that type are listed alongside
+   (`nearby_local`, nearest first, unadjusted, numbered on the map).
+4. **Room or studio with no figure in the outward code or the borough**: no verdict. The result says so,
+   keeps the `nearby_local` list, and for scale gives a whole 1-bed home's rent in the same outward code (or
+   the borough 1-bed average) in `benchmark.size_reference`; your rent is not marked on whole-home figures.
+
+The rent form has a short "Room, studio or 1-bed: not sure which?" explainer under the rent-type chips (a
+room is in a shared home, en-suite or not; a studio is self-contained but one room; a 1-bed has a separate
+bedroom).
 
 Borough averages cover whole 1- to 4+ bedroom homes only, so a room or studio never gets the "nearby
 boroughs with a lower average" list (`cheaper_boroughs.skipped` says why).

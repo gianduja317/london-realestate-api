@@ -14,6 +14,10 @@ Output (committed; about 100 KB):
   data/london_rent_snapshot_outward.csv
       outward_code, bedrooms (room, studio, 1, 2, 3, 4plus), sample_count, median_rent_pcm,
       mean_rent_pcm, p25_rent_pcm, p75_rent_pcm, period, low_sample
+  data/london_rent_snapshot_borough.csv
+      borough_code, borough_name, bedrooms, sample_count, median_rent_pcm, mean_rent_pcm, p25_rent_pcm,
+      p75_rent_pcm, period, low_sample: the same release's borough table. The Rent Check uses it for a room
+      or studio when the outward code has no figure of its own (same data and method, so no blending).
   data/london_rent_snapshot_meta.json   source, period, publication date, licence, caveats
 
 Notes on the figures:
@@ -52,6 +56,8 @@ RAW_XLSX = ROOT / "data" / "raw_official" / "rents" / "london_rent_districts.xls
 SUMMARY_PARQUET = ROOT / "data" / "london_summary.parquet"
 OUT_CSV = ROOT / "data" / "london_rent_snapshot_outward.csv"
 OUT_META = ROOT / "data" / "london_rent_snapshot_meta.json"
+OUT_BOROUGH = ROOT / "data" / "london_rent_snapshot_borough.csv"
+BOROUGHS_CSV = ROOT / "data" / "london_boroughs.csv"
 
 DEFAULT_PAGE = ("https://www.ons.gov.uk/economy/inflationandpriceindices/adhocs/"
                 "3389privaterentalmarketinlondonapril2025tomarch2026")
@@ -70,6 +76,7 @@ MONTHS = {m: i for i, m in enumerate(["january", "february", "march", "april", "
                                       "august", "september", "october", "november", "december"], 1)}
 FIELDS = ["outward_code", "bedrooms", "sample_count", "median_rent_pcm", "mean_rent_pcm",
           "p25_rent_pcm", "p75_rent_pcm", "period", "low_sample"]
+BOROUGH_FIELDS = ["borough_code", "borough_name"] + FIELDS[1:]
 
 
 def log(msg: str) -> None:
@@ -126,6 +133,26 @@ def parse_period(title: str) -> tuple[str, str]:
     return (f"{m.group(2)}-{MONTHS[m.group(1).lower()]:02d}", f"{m.group(4)}-{MONTHS[m.group(3).lower()]:02d}")
 
 
+def _table(raw: dict, first_col: str, need: list[str], what: str):
+    """The sheet whose header row starts with first_col, as a frame with the needed columns."""
+    sheet = next((d for d in raw.values()
+                  if (d.astype(str).apply(lambda r: r.str.strip().str.lower().eq(first_col).any(), axis=1)).any()),
+                 None)
+    if sheet is None:
+        sys.exit(f"Workbook has no table with a '{first_col}' column.")
+    hdr = int(sheet.index[sheet.iloc[:, 0].astype(str).str.strip().str.lower() == first_col][0])
+    cols = [str(c).strip().lower() for c in sheet.iloc[hdr]]
+    missing = [c for c in need if c not in cols]
+    if missing:
+        sys.exit(f"{what} table: missing columns {missing} (found {cols})")
+    df = sheet.iloc[hdr + 1:].copy()
+    df.columns = cols
+    return df[need].dropna(how="all")
+
+
+STAT_COLS = ["bedroom category", "count of rents", "mean", "lower quartile", "median", "upper quartile"]
+
+
 def read_workbook(path: Path):
     import pandas as pd
 
@@ -137,23 +164,56 @@ def read_workbook(path: Path):
     m = re.search(r"originally published (?:in|on|at[^,]*? on)\s+(\d{1,2} \w+ \d{4})", " ".join(cover))
     published = m.group(1) if m else None
 
-    sheet = next((d for d in raw.values()
-                  if (d.astype(str).apply(lambda r: r.str.strip().str.lower().eq("postcode district").any(), axis=1)).any()),
-                 None)
-    if sheet is None:
-        sys.exit("Workbook has no table with a 'Postcode District' column.")
-    hdr = int(sheet.index[sheet.iloc[:, 0].astype(str).str.strip().str.lower() == "postcode district"][0])
-    cols = [str(c).strip().lower() for c in sheet.iloc[hdr]]
-    need = ["postcode district", "bedroom category", "count of rents", "mean", "lower quartile", "median",
-            "upper quartile"]
-    missing = [c for c in need if c not in cols]
-    if missing:
-        sys.exit(f"Postcode district table: missing columns {missing} (found {cols})")
-    df = sheet.iloc[hdr + 1:].copy()
-    df.columns = cols
-    df = df[need].dropna(how="all")
-    log(f"ONS workbook: period {start} to {end}, published {published or '?'}, {len(df):,} table rows")
-    return df, start, end, published
+    df = _table(raw, "postcode district", ["postcode district"] + STAT_COLS, "Postcode district")
+    bdf = _table(raw, "borough", ["borough"] + STAT_COLS, "Borough")
+    log(f"ONS workbook: period {start} to {end}, published {published or '?'}, {len(df):,} district rows, "
+        f"{len(bdf):,} borough rows")
+    return df, bdf, start, end, published
+
+
+def _stats(rec: dict) -> dict:
+    return {"sample_count": clean_int(rec["count of rents"]), "median_rent_pcm": clean_int(rec["median"]),
+            "mean_rent_pcm": clean_int(rec["mean"]), "p25_rent_pcm": clean_int(rec["lower quartile"]),
+            "p75_rent_pcm": clean_int(rec["upper quartile"])}
+
+
+def _low(c: dict) -> int:
+    return int(c["median_rent_pcm"] is None or (c["sample_count"] or 0) < LOW_SAMPLE_MIN)
+
+
+def build_borough_rows(bdf, period: str) -> list[dict]:
+    """Every London borough x six rent types, from the release's borough table; names matched to our codes."""
+    codes = {r["borough_name"]: r["borough_code"]
+             for r in csv.DictReader(BOROUGHS_CSV.open(encoding="utf-8", newline=""))}
+    cells: dict[tuple[str, str], dict] = {}
+    for rec in bdf.to_dict("records"):
+        name, bed = str(rec["borough"]).strip(), BEDROOMS.get(str(rec["bedroom category"]).strip().lower())
+        if name.lower() in ("nan", "none", "", "london"):
+            continue
+        if name not in codes:
+            sys.exit(f"borough table: unknown borough name {name!r}")
+        if bed is None:
+            sys.exit(f"borough table: unknown bedroom category {rec['bedroom category']!r}")
+        if (name, bed) in cells:
+            sys.exit(f"borough table: duplicate row for {name} / {bed}")
+        cells[(name, bed)] = _stats(rec)
+    if {n for n, _ in cells} != set(codes):
+        sys.exit(f"borough table: boroughs differ from ours: {sorted(set(codes) ^ {n for n, _ in cells})}")
+    empty = dict.fromkeys(("sample_count", "median_rent_pcm", "mean_rent_pcm", "p25_rent_pcm", "p75_rent_pcm"))
+    rows = []
+    for name in sorted(codes, key=codes.get):
+        for bed in BED_ORDER:
+            c = cells.get((name, bed), empty)
+            r = {"borough_code": codes[name], "borough_name": name, "bedrooms": bed, **c, "period": period,
+                 "low_sample": _low(c)}
+            lq, med, uq = r["p25_rent_pcm"], r["median_rent_pcm"], r["p75_rent_pcm"]
+            for v in (lq, med, uq, r["mean_rent_pcm"]):
+                if v is not None and not RENT_RANGE[0] <= v <= RENT_RANGE[1]:
+                    sys.exit(f"borough table: {name} {bed} value {v} outside {RENT_RANGE}")
+            if (lq is not None and med is not None and lq > med) or (uq is not None and med is not None and med > uq):
+                sys.exit(f"borough table: {name} {bed} quartiles out of order {lq}, {med}, {uq}")
+            rows.append(r)
+    return rows
 
 
 def explorer_codes() -> list[str]:
@@ -178,10 +238,7 @@ def build_rows(df, period: str, explorer: list[str]) -> tuple[list[dict], dict]:
             continue
         if (code, bed) in cells:
             sys.exit(f"duplicate row in the source for {code} / {bed}")
-        cells[(code, bed)] = {
-            "sample_count": clean_int(rec["count of rents"]), "median_rent_pcm": clean_int(rec["median"]),
-            "mean_rent_pcm": clean_int(rec["mean"]), "p25_rent_pcm": clean_int(rec["lower quartile"]),
-            "p75_rent_pcm": clean_int(rec["upper quartile"])}
+        cells[(code, bed)] = _stats(rec)
     if unknown_beds:
         sys.exit(f"unknown bedroom categories in the source: {sorted(unknown_beds)}")
 
@@ -192,8 +249,7 @@ def build_rows(df, period: str, explorer: list[str]) -> tuple[list[dict], dict]:
     for code in sorted(in_source | set(explorer)):
         for bed in BED_ORDER:
             c = cells.get((code, bed), empty)
-            low = c["median_rent_pcm"] is None or (c["sample_count"] or 0) < LOW_SAMPLE_MIN
-            rows.append({"outward_code": code, "bedrooms": bed, **c, "period": period, "low_sample": int(low)})
+            rows.append({"outward_code": code, "bedrooms": bed, **c, "period": period, "low_sample": _low(c)})
     info = {"districts_in_source": len(in_source), "skipped_non_district_rows": sorted(set(skipped)),
             "explorer_missing_from_source": sorted(set(explorer) - in_source)}
     return rows, info
@@ -285,17 +341,23 @@ def main() -> None:
     if not xlsx.exists():
         sys.exit(f"{xlsx} not found; run without --no-download or pass --xlsx.")
 
-    df, start, end, published = read_workbook(xlsx)
+    df, bdf, start, end, published = read_workbook(xlsx)
     period = f"{start} to {end}"
     explorer = explorer_codes()
     rows, info = build_rows(df, period, explorer)
     stats = validate(rows, explorer)
+    brows = build_borough_rows(bdf, period)
 
     with OUT_CSV.open("w", encoding="utf-8", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=FIELDS, lineterminator="\n")
         w.writeheader()
         for r in rows:
             w.writerow({k: "" if r[k] is None else r[k] for k in FIELDS})
+    with OUT_BOROUGH.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=BOROUGH_FIELDS, lineterminator="\n")
+        w.writeheader()
+        for r in brows:
+            w.writerow({k: "" if r[k] is None else r[k] for k in BOROUGH_FIELDS})
     meta = {
         "source": "ONS user-requested data: Private rental market in London",
         "source_page": args.page, "source_file": file_url,
@@ -316,10 +378,12 @@ def main() -> None:
                        "Contains Valuation Office Agency data.",
         "coverage": {"districts": stats["districts"], "explorer_codes": stats["explorer_codes"],
                      "explorer_missing_from_source": info["explorer_missing_from_source"],
-                     "by_bedrooms": stats["by_bedrooms"]},
+                     "by_bedrooms": stats["by_bedrooms"],
+                     "boroughs_usable": {bed: sum(1 for r in brows if r["bedrooms"] == bed and r["low_sample"] == 0)
+                                         for bed in BED_ORDER}},
     }
     OUT_META.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    for p in (OUT_CSV, OUT_META):
+    for p in (OUT_CSV, OUT_BOROUGH, OUT_META):
         log(f"wrote {p.relative_to(ROOT)} ({p.stat().st_size / 1024:.0f} KB)")
     print_summary(stats, info, rows, [("E3", "room"), ("E3", "studio"), ("E3", "1"), ("E3", "2"),
                                       ("E14", "room"), ("E14", "studio"), ("E14", "1"), ("E14", "2"),

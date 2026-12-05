@@ -1,11 +1,11 @@
 {
   "source": "ONS user-requested data: Private rental market in London",
   "source_page": "https://www.ons.gov.uk/economy/inflationandpriceindices/adhocs/3389privaterentalmarketinlondonapril2025tomarch2026",
-  "source_file": "https://www.ons.gov.uk/file?uri=/economy/inflationandpriceindices/adhocs/3389privaterentalmarketinlondonapril2025tomarch2026/londonrentalstatsaccessibleq12026.xlsx",
+  "source_file": null,
   "period_start": "2025-04",
   "period_end": "2026-03",
   "published": "27 April 2026",
-  "built": "2026-12-04",
+  "built": "2026-12-06",
   "geography": "postcode district (outward code)",
   "bedrooms": [
     "room",
@@ -86,6 +86,14 @@
         "median_mid": 3000,
         "median_max": 9975
       }
+    },
+    "boroughs_usable": {
+      "room": 32,
+      "studio": 33,
+      "1": 33,
+      "2": 33,
+      "3": 32,
+      "4plus": 32
     }
   }
 }

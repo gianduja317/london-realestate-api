@@ -46,6 +46,8 @@ BENCH_KEYS = ("1", "2", "3", "4plus")            # what ONS publishes by size fo
 LOCAL_KEYS = ("room", "studio") + BENCH_KEYS     # what ONS publishes for a postcode district (outward code)
 REFERENCE_FOR = {"room": "1", "studio": "1"}     # nearest published size, shown for reference only
 DISTRICT_CSV, DISTRICT_META = "london_rent_snapshot_outward.csv", "london_rent_snapshot_meta.json"
+BOROUGH_RECORDED_CSV = "london_rent_snapshot_borough.csv"    # same ONS release, borough table
+RECORDED_LEVELS = ("outward", "borough_recorded")           # verdicts that use ONS recorded rents (quartiles)
 SMALL_SAMPLE_COUNT = 10       # ONS rounds counts to the nearest 10, so "10" means roughly 5 to 14 rents
 # Rooms: advertised rents (bills included) sit well above ONS recorded rents. Checked in December 2026 against
 # published advert averages for 51 London postcodes: adverts were typically 18% above the ONS median (middle half
@@ -119,6 +121,23 @@ def to_monthly(rent: float, period: str) -> float:
 # ---------------------------------------------------------------------------
 # Reference data
 # ---------------------------------------------------------------------------
+def _read_recorded(path: Path, key: str) -> Dict[str, Dict[str, Dict[str, Optional[int]]]]:
+    """ONS recorded rents (district or borough table): area -> rent type -> stats, usable rows only."""
+    out: Dict[str, Dict[str, Dict[str, Optional[int]]]] = {}
+    with path.open(encoding="utf-8", newline="") as fh:
+        for r in csv.DictReader(fh):
+            median = _to_int(r["median_rent_pcm"])
+            if r["low_sample"] != "0" or median is None or r["bedrooms"] not in LOCAL_KEYS:
+                continue
+            p25, p75 = _to_int(r["p25_rent_pcm"]), _to_int(r["p75_rent_pcm"])
+            if p25 is None or p75 is None or not p25 <= median <= p75:
+                p25 = p75 = None          # a range is shown only when ONS published both ends
+            out.setdefault(r[key], {})[r["bedrooms"]] = {
+                "sample_count": _to_int(r["sample_count"]), "median": median,
+                "mean": _to_int(r["mean_rent_pcm"]), "p25": p25, "p75": p75}
+    return out
+
+
 class RentStore:
     def __init__(self) -> None:
         self.loaded = False
@@ -134,6 +153,8 @@ class RentStore:
         self.districts: Dict[str, Dict[str, Dict[str, Optional[int]]]] = {}
         self.district_meta: Dict[str, Any] = {}
         self.district_error: Optional[str] = None
+        # borough code -> rent type -> same stats, from the same release's borough table
+        self.borough_recorded: Dict[str, Dict[str, Dict[str, Optional[int]]]] = {}
 
     def load(self, data_dir: Path = DATA_DIR) -> None:
         self._load_districts(data_dir)
@@ -173,26 +194,25 @@ class RentStore:
     def _load_districts(self, data_dir: Path) -> None:
         """Local rents by outward code. Optional: without the file every check falls back to the borough average."""
         try:
-            districts: Dict[str, Dict[str, Dict[str, Optional[int]]]] = {}
-            with (data_dir / DISTRICT_CSV).open(encoding="utf-8", newline="") as fh:
-                for r in csv.DictReader(fh):
-                    median = _to_int(r["median_rent_pcm"])
-                    if r["low_sample"] != "0" or median is None or r["bedrooms"] not in LOCAL_KEYS:
-                        continue
-                    p25, p75 = _to_int(r["p25_rent_pcm"]), _to_int(r["p75_rent_pcm"])
-                    if p25 is None or p75 is None or not p25 <= median <= p75:
-                        p25 = p75 = None          # a range is shown only when ONS published both ends
-                    districts.setdefault(r["outward_code"], {})[r["bedrooms"]] = {
-                        "sample_count": _to_int(r["sample_count"]), "median": median,
-                        "mean": _to_int(r["mean_rent_pcm"]), "p25": p25, "p75": p75}
+            districts = _read_recorded(data_dir / DISTRICT_CSV, "outward_code")
             meta = json.loads((data_dir / DISTRICT_META).read_text(encoding="utf-8"))
             self.districts, self.district_meta, self.district_error = districts, meta, None
         except Exception as exc:
             self.districts, self.district_meta = {}, {}
             self.district_error = f"{type(exc).__name__}: {exc}"
+        # the same release's borough table (optional): room / studio when the outward code has no figure
+        self.borough_recorded = {}
+        try:
+            if self.districts:
+                self.borough_recorded = _read_recorded(data_dir / BOROUGH_RECORDED_CSV, "borough_code")
+        except Exception:
+            self.borough_recorded = {}
 
     def district(self, outward: str, bedrooms: str) -> Optional[Dict[str, Optional[int]]]:
         return self.districts.get(outward, {}).get(bedrooms)
+
+    def recorded_in_borough(self, code: str, bedrooms: str) -> Optional[Dict[str, Optional[int]]]:
+        return self.borough_recorded.get(code, {}).get(bedrooms)
 
     def district_period_label(self) -> str:
         """'Apr 2025 – Mar 2026' for the rolling 12 months the local figures cover."""
@@ -246,6 +266,7 @@ class RentStore:
                 "postcodes_mapped": int(len(self._pc_keys)),
                 "local_rents": {"error": self.district_error, "outward_codes": len(self.districts),
                                 "cells": sum(len(v) for v in self.districts.values()),
+                                "borough_cells": sum(len(v) for v in self.borough_recorded.values()),
                                 "period": self.district_period_label() if self.districts else None,
                                 "source": self.district_meta.get("source")}}
 
@@ -427,10 +448,16 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
     lat = _g(loc, "lat") if _g(loc, "lat") is not None else centroid.get("lat")
     lon = _g(loc, "long") if _g(loc, "long") is not None else centroid.get("long")
 
-    # 1) local figures for this outward code and rent type, 2) the borough average (1 to 4+ bed only),
-    # 3) for a room or studio with neither, the borough 1-bed average for reference with no verdict.
+    # 1) local figures for this outward code and rent type; 2) for a room or studio, the same ONS release's
+    # figure for the whole borough; 3) for 1 to 4+ bed, the borough average (PIPR); 4) for a room or studio
+    # with neither, no verdict: nearby outward codes that have a figure, and a whole 1-bed home for scale.
     outward, label = pc["outward"], SHORT_LABEL[bedroom]
     local = rs.district(outward, bedroom)
+    own_missing = local is None and bedroom not in BENCH_KEYS        # room / studio with no figure for the outward code
+    level, place = "outward", outward
+    if own_missing:
+        local = rs.recorded_in_borough(code, bedroom)
+        level, place = "borough_recorded", borough["name"]
     b_basis = bedroom if bedroom in BENCH_KEYS else REFERENCE_FOR[bedroom]
     b_mean = rs.mean(code, b_basis)
     like_for_like = local is not None or bedroom in BENCH_KEYS
@@ -442,8 +469,8 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
 
     bench: Dict[str, Any] = {
         "available": False, "reason": None,
-        "level": "outward" if local else "borough", "method": None,
-        "area_label": outward if local else borough["name"],
+        "level": level if local else "borough", "method": None,
+        "area_label": place if local else borough["name"],
         "statistic": "average (mean) monthly rent",
         "basis_bedrooms": basis, "basis_label": BEDROOM_LABEL[basis], "like_for_like": like_for_like,
         "reference_rent_gbp": None, "median_rent_gbp": None, "p25_rent_gbp": None, "p75_rent_gbp": None,
@@ -457,6 +484,9 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
         # every rent type ONS publishes for this outward code (None where the sample is too small)
         "local_rents": ({k: rs.district(outward, k) for k in LOCAL_KEYS} if outward in rs.districts else None),
         "local_period_label": local_period if rs.districts else None,
+        # the borough's figures from the same release, when the verdict uses them (room / studio only)
+        "borough_recorded_rents": ({k: rs.recorded_in_borough(code, k) for k in LOCAL_KEYS}
+                                   if level == "borough_recorded" and local else None),
         "borough_rents": {k: (None if rs.mean(code, k) is None else int(rs.mean(code, k)))
                           for k in ("any",) + BENCH_KEYS},
         "borough_period_label": rs.period_label(),
@@ -472,7 +502,7 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
             {"bedrooms": b_basis, "label": BEDROOM_LABEL[b_basis], "level": "borough", "area_label": borough["name"],
              "mean_rent_gbp": int(b_mean), "period_label": rs.period_label()})
     nearby_local = (_nearby_local(store, rs, outward, bedroom, lat, lon)
-                    if not like_for_like and rs.districts else None)
+                    if own_missing and rs.districts else None)
     reference: Optional[float] = None
     if local:
         reference = float(local["median"])
@@ -501,20 +531,26 @@ def compute(store, normalize: Callable[[str], dict], inp: Dict[str, Any], rs: Op
             "difference_gbp": int(round(diff)), "difference_pct": round(pct, 1),
             "outside_range_gbp": None if outside is None else int(round(outside)),
             "verdict": verdict,
-            "verdict_label": ROOM_ADVERT_LABEL if allowance else VERDICT_LABELS[method][verdict],
+            "verdict_label": ROOM_ADVERT_LABEL if allowance else
+            VERDICT_LABELS[method][verdict].replace(" local ", " local " if level == "outward" else " borough "),
             "verdict_tone": "neutral" if allowance else VERDICT_TONE[verdict], "advert_allowance": allowance,
             "period": rs.district_source()["period"], "period_label": f"{local_period}, ONS recorded rents",
         })
+        if level == "borough_recorded":
+            notes.append(f"ONS recorded too few {label} rents in {outward} to publish a figure, so this uses the "
+                         f"{label} rents it recorded across {place}. Prices vary within a borough, so treat it as "
+                         f"a guide.")
         if bedroom == "room":
             notes.append(ROOM_ADVERT_NOTE)
         notes.append(f"These are rents ONS recorded as actually agreed ({local_period}), including existing "
                      f"tenancies, shown unadjusted. Asking rents on property portals today may be higher.")
         if small:
-            notes.append(f"Small local sample: ONS rounds counts to the nearest 10, so the {outward} {label} figure "
+            notes.append(f"Small {'local ' if level == 'outward' else ''}sample: ONS rounds counts to the nearest 10, so the {place} {label} figure "
                          f"rests on roughly 5 to 14 rents. Treat it as a rough guide.")
     elif bedroom not in BENCH_KEYS:
         found = nearby_local["areas"] if nearby_local else []
-        bench["reason"] = (f"ONS recorded too few {label} rents in {outward} to publish a figure"
+        bench["reason"] = (f"ONS recorded too few {label} rents in {outward} or across {borough['name']} to "
+                           f"publish a figure"
                            + (f", so there is no verdict here. Recorded {label} rents in nearby postcode areas are "
                               f"listed below as a rough guide." if found else
                               f", and no postcode area within {NEARBY_LOCAL_MAX_KM:.0f} km has one either, so there "
@@ -710,7 +746,7 @@ class _TenantDoc(offer_pack._Doc):
         white, pale = (255, 255, 255), (203, 213, 225)
         self.text(M, 6, self.cw, 6, PRODUCT_NAME, 14, True, white)
         b = c["benchmark"]
-        local = b["level"] == "outward"
+        local = b["level"] in RECORDED_LEVELS
         recorded = not local and not b["like_for_like"] and bool(b.get("local_period_label"))  # room / studio, no figure
         self.text(M, 13.5, self.cw, 5, "Official UK government open data"
                   + ("" if local or recorded else " · borough averages"), 8, False, pale)
@@ -775,7 +811,7 @@ class _TenantDoc(offer_pack._Doc):
         b, inp, bor = c["benchmark"], c["input"], c["borough"]
         y = self.h2(y, f"Average monthly rents in {bor['name']} ({b['borough_period_label']})")
         rows = [(k, b["borough_rents"].get(k)) for k in BENCH_KEYS]
-        top = max([v for _, v in rows if v] + ([inp["monthly_rent_gbp"]] if b["like_for_like"] else [])) * 1.08
+        top = max([v for _, v in rows if v] + ([inp["monthly_rent_gbp"]] if b["like_for_like"] else []), default=1) * 1.08
         label_w, bar_x = 26, M + 28
         bar_w = cw - 28 - 24
         for k, v in rows:
@@ -812,8 +848,9 @@ class _TenantDoc(offer_pack._Doc):
         b, inp = c["benchmark"], c["input"]
         marked = b["like_for_like"]
         period = b["period_label"] if marked else f"{b['local_period_label']}, ONS recorded rents"
-        y = self.h2(y, f"Typical monthly rents in {c['outward_code']} ({period})")
-        rows = [(k, (b["local_rents"] or {}).get(k)) for k in LOCAL_KEYS]
+        whole = b["level"] == "borough_recorded"              # the borough's figures from the same release
+        y = self.h2(y, f"Typical monthly rents in {b['area_label'] if whole else c['outward_code']} ({period})")
+        rows = [(k, ((b["borough_recorded_rents"] if whole else b["local_rents"]) or {}).get(k)) for k in LOCAL_KEYS]
         # a range chart, so the axis need not start at zero: it runs from just under the lowest figure
         mine_v = inp["monthly_rent_gbp"]
         yours = [mine_v] if marked else []
@@ -861,7 +898,7 @@ class _TenantDoc(offer_pack._Doc):
         b, inp, bor = c["benchmark"], c["input"], c["borough"]
         y = self.page(1, "Is this rent fair?")
 
-        local = b["level"] == "outward"
+        local = b["level"] in RECORDED_LEVELS
         area, size, mine = b["area_label"], SHORT_LABEL[b["basis_bedrooms"]], inp["monthly_rent_gbp"]
 
         # headline

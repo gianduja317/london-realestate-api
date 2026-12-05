@@ -216,6 +216,20 @@
             <label><input type="radio" name="bedroom_type" value="room" class="chip-input sr-only"><span class="chip">Room</span></label>
             <label><input type="radio" name="bedroom_type" value="studio" class="chip-input sr-only"><span class="chip">Studio</span></label>
           </div>
+          <details class="group mt-3 text-[13px] leading-relaxed text-slate-600">
+            <summary class="inline-flex cursor-pointer list-none items-center gap-1 font-semibold text-teal-700 [&::-webkit-details-marker]:hidden">
+              Room, studio or 1-bed: not sure which?
+              <span aria-hidden="true" class="transition-transform group-open:rotate-180">▾</span>
+            </summary>
+            <dl class="mt-2 space-y-2 rounded-xl bg-[#F8F7F4] px-3.5 py-3">
+              <div><dt class="inline font-semibold text-navy">Room:</dt>
+                <dd class="inline">a bedroom in a shared house or flat. You share the kitchen with the other tenants. A room with its own bathroom (en-suite) is still a room.</dd></div>
+              <div><dt class="inline font-semibold text-navy">Studio:</dt>
+                <dd class="inline">a self-contained home just for you, with its own kitchen and bathroom, but you sleep and live in the same room.</dd></div>
+              <div><dt class="inline font-semibold text-navy">1-bed:</dt>
+                <dd class="inline">a self-contained home with a bedroom behind its own door, plus a living room or a living room with the kitchen in it.</dd></div>
+            </dl>
+          </details>
         </fieldset>
         <div class="flex flex-wrap items-center gap-4 md:col-span-2">
           <button type="submit" id="btn-rent" class="btn-primary">Check rent</button>
@@ -1038,7 +1052,9 @@
     const b = d.benchmark, inp = d.input, bor = d.borough, mine = inp.monthly_rent_gbp;
     $("rr-postcode").textContent = d.postcode;
     $("rr-borough").textContent = bor.name;
-    const local = b.level === "outward", size = SHORT_BED[b.basis_bedrooms];
+    // recorded rents (quartiles): this outward code, or for a room / studio the borough from the same release
+    const local = b.level === "outward" || b.level === "borough_recorded", size = SHORT_BED[b.basis_bedrooms];
+    const wholeBorough = b.level === "borough_recorded";
     const where = bor.match === "postcode" ? "matched from the exact postcode" : "most of " + d.outward_code + " is in this borough";
     $("rr-basis").textContent = !b.like_for_like && d.nearby_local
       ? "Rents: ONS recorded rents for " + d.outward_code + " and nearby postcode areas, " + b.local_period_label + ". Borough: " + bor.name + " (" + where + ")."
@@ -1062,7 +1078,8 @@
         gbp(b.p25_rent_gbp) + " to " + gbp(b.p75_rent_gbp) + " a month (median " + gbp(b.median_rent_gbp) + "), from about " +
         b.sample_count.toLocaleString("en-GB") + " rents recorded by ONS." + (b.advert_allowance ? ADVERT_GAP : "");
     } else if (b.method === "median") {
-      $("rr-big").textContent = diff === 0 ? "Right on the local median" : gbp(Math.abs(diff)) + " a month " + dir + " the local median";
+      const which = wholeBorough ? "borough" : "local";
+      $("rr-big").textContent = diff === 0 ? "Right on the " + which + " median" : gbp(Math.abs(diff)) + " a month " + dir + " the " + which + " median";
       $("rr-sentence").textContent = "Your rent is " + yours + ". The median " + size + " rent in " + b.area_label + " is " + gbp(b.median_rent_gbp) +
         " a month" + (diff === 0 ? "." : ", so yours is " + Math.abs(b.difference_pct).toFixed(0) + "% " + dir + " it.") +
         " ONS recorded about " + b.sample_count + " rents here, too few to publish a typical range." + (b.advert_allowance ? ADVERT_GAP : "");
@@ -1111,11 +1128,12 @@
       mark.title = "Your rent: " + gbp(mine);
       track.append(mark);
     };
-    const sizesHere = local || (!b.like_for_like && b.local_rents);    // this outward code's own figures by size
+    const sizesHere = local || (!b.like_for_like && b.local_rents);    // recorded figures by size
     if (sizesHere) {
-      // outward code: a band from the lower to the upper quartile with a tick at the median
-      $("rr-bars-title").textContent = "Typical monthly rents in " + d.outward_code;
-      const rows = LOCAL_ORDER.map((k) => [k, b.local_rents[k]]);
+      // a band from the lower to the upper quartile with a tick at the median
+      $("rr-bars-title").textContent = "Typical monthly rents in " + (wholeBorough ? b.area_label : d.outward_code);
+      const shown = wholeBorough ? b.borough_recorded_rents : b.local_rents;
+      const rows = LOCAL_ORDER.map((k) => [k, shown[k]]);
       // a range chart, so the axis need not start at zero: it runs from just under the lowest figure
       const have = rows.filter((x) => x[1]).map((x) => x[1]);
       const scale = b.like_for_like ? [mine] : [];                 // the axis takes in your rent only when it is marked
@@ -1254,7 +1272,7 @@
     const src = d.source;
     const bsrc = d.borough_source;
     $("rr-source").textContent = "Rent data: " + src.source + ", published " + src.release_date + " (" + src.statistic + "). " +
-      (local ? "Borough averages: " + bsrc.source + ", release of " + bsrc.release_date + ". " : "") + d.disclaimer;
+      (b.level === "outward" ? "Borough averages: " + bsrc.source + ", release of " + bsrc.release_date + ". " : "") + d.disclaimer;
     $("tenant-pdf-status").textContent = "";
     $("rent-result").classList.remove("hidden");
     if (d.location) {
